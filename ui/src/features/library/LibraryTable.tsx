@@ -12,7 +12,7 @@ import { StageTag } from "../../components/StageTag";
 import { Table } from "../../components/Table";
 import type { TableColumn, TableSort } from "../../components/Table";
 import { Tooltip } from "../../components/Tooltip";
-import { CachedImage } from "../images/CachedImage";
+import { LibraryPoster } from "./LibraryPoster";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { usePreferOriginalTitle } from "./displayTitle";
@@ -186,17 +186,8 @@ export function LibraryTable({
           const note = problemNote(row.card);
           return (
             <span className="flex min-w-0 items-center gap-2.5">
-              <span className="h-[30px] w-5 shrink-0 overflow-hidden rounded-(--r-4) bg-surface-active">
-                {row.card.poster !== null && (
-                  <CachedImage
-                    imageKey={row.card.poster.key}
-                    size="list"
-                    alt=""
-                    thumbhash={row.card.poster.thumbhash}
-                    ambient={row.card.poster.ambient}
-                    className="size-full"
-                  />
-                )}
+              <span className="relative h-[30px] w-5 shrink-0 overflow-hidden rounded-(--r-4) bg-surface-active">
+                <LibraryPoster title={name} poster={row.card.poster} size="list" />
               </span>
               <span className="truncate font-(weight:--fw-500)">{name}</span>
               {/* A phone has no Year column: the year follows the title. */}
@@ -369,7 +360,7 @@ export function LibraryTable({
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <div data-library-table="" className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       <Table
         aria-label={t("library.table.label", {
           kind: t(type === "movies" ? "library.type.movies" : "library.type.tv"),

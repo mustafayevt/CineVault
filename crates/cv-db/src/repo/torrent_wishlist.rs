@@ -320,8 +320,8 @@ pub fn store_matches(conn: &Connection, rows: &[MatchRow]) -> DbResult<usize> {
     let mut added = 0;
     for row in rows {
         let changed = conn.execute(
-            "UPDATE torrent_wishlist_match SET name = ?3, size = ?4, seeders = ?5, magnet = ?6, \
-                 torrent_url = ?7, sources = ?8 \
+            "UPDATE torrent_wishlist_match SET name = ?3, size = COALESCE(?4,size), seeders = COALESCE(?5,seeders), \
+                 magnet = COALESCE(NULLIF(?6,''),magnet), torrent_url = COALESCE(NULLIF(?7,''),torrent_url), sources = ?8 \
              WHERE entry_id = ?1 AND key = ?2 AND state <> 'dismissed'",
             params![
                 row.entry_id,
@@ -613,5 +613,24 @@ mod tests {
         assert!(remove(&conn, two).expect("remove"));
         assert!(!remove(&conn, two).expect("gone"));
         assert!(matches(&conn).expect("matches").is_empty());
+    }
+
+    #[test]
+    fn sparse_refreshes_retain_known_links_and_sizes_and_accept_zero_seeders() {
+        let conn = database();
+        let id = add(&conn, &wish("next", "{}")).unwrap();
+        let mut row = found(id, "aa", 10);
+        row.torrent_url = Some("https://example.test/a.torrent".into());
+        store_matches(&conn, &[row.clone()]).unwrap();
+        let mut sparse = found(id, "aa", 0);
+        sparse.size = None;
+        sparse.magnet = None;
+        store_matches(&conn, &[sparse]).unwrap();
+        let refreshed = matches(&conn).unwrap().remove(0);
+        assert_eq!(refreshed.seeders, Some(0));
+        assert_eq!(
+            (refreshed.magnet, refreshed.torrent_url, refreshed.size),
+            (row.magnet, row.torrent_url, row.size)
+        );
     }
 }

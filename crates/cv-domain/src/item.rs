@@ -324,6 +324,10 @@ pub struct SetFields {
     pub sort_title: String,
     /// Movies of the collection that are not in the library.
     pub missing_movies: Vec<MissingMovie>,
+    /// Future dated entries retained separately from released gaps. None means that
+    /// there is no recorded provider list, including libraries from before this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upcoming_movies: Option<Vec<MissingMovie>>,
 }
 
 /// Show-only fields.

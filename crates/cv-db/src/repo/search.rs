@@ -135,7 +135,7 @@ pub(crate) fn write_keys(conn: &Connection, id: i64) -> DbResult<()> {
     let Some([title, english, original, sort, localized]) = titles else {
         return Ok(());
     };
-    conn.prepare_cached("UPDATE item SET search_title = ?2, search_alt = ?3 WHERE id = ?1")?
+    conn.prepare_cached("UPDATE item SET search_title = ?2, search_alt = ?3, copy_title = CASE WHEN kind = 'movie' THEN fold_copy_key(title) END WHERE id = ?1")?
         .execute(params![
             id,
             key_of(&[&title, &english]),
@@ -168,35 +168,53 @@ pub(crate) fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
     // cv_search_fuzzy(title_key, alt_key, words): the words match with a small typo.
     conn.create_scalar_function("cv_search_fuzzy", 3, flags, |ctx| {
         let text = |i: usize| ctx.get_raw(i).as_str().map_err(rusqlite::Error::from);
-        Ok(fuzzy_match(text(0)?, text(1)?, text(2)?))
+        // SQLite invalidates the parsed query when this argument changes.
+        let words = ctx.get_or_create_aux(2, |v| v.as_str().map(typo_words))?;
+        Ok(fuzzy_match(text(0)?, text(1)?, &words))
     })?;
     Ok(())
 }
 
-/// Every word of `words` starts a word of the keys, and at least one of them only after allowing
-/// for a typo.
-fn fuzzy_match(title_key: &str, alt_key: &str, words: &str) -> bool {
-    let known = || {
-        title_key
-            .split(['|', ' '])
-            .chain(alt_key.split(['|', ' ']))
-            .filter(|w| !w.is_empty())
-    };
+struct TypoWord {
+    text: String,
+    chars: Vec<char>,
+}
+
+fn typo_words(words: &str) -> Vec<TypoWord> {
+    words
+        .split(' ')
+        .filter(|word| !word.is_empty())
+        .map(|word| TypoWord {
+            text: word.to_owned(),
+            chars: word.chars().collect(),
+        })
+        .collect()
+}
+
+/// Every word starts a word of the keys, and at least one needs typo tolerance.
+fn fuzzy_match(title_key: &str, alt_key: &str, words: &[TypoWord]) -> bool {
     let mut any_fuzzy = false;
-    for word in words.split(' ').filter(|w| !w.is_empty()) {
-        if known().any(|k| k.starts_with(word)) {
-            continue;
-        }
-        let typed: Vec<char> = word.chars().collect();
-        if typed.len() < 4 {
-            return false;
-        }
+    for word in words {
+        let typed = &word.chars;
         let allowed = if typed.len() >= 8 { 2 } else { 1 };
-        if known().any(|k| near(k, &typed, allowed)) {
-            any_fuzzy = true;
-        } else {
+        let mut typo = false;
+        let exact = [title_key, alt_key]
+            .into_iter()
+            .flat_map(|key| key.split(['|', ' ']))
+            .any(|known| {
+                if known.starts_with(&word.text) {
+                    return true;
+                }
+                // An exact prefix later in the key still takes precedence over a typo.
+                if !typo && typed.len() >= 4 && !known.is_empty() {
+                    typo = near(known, typed, allowed);
+                }
+                false
+            });
+        if !exact && !typo {
             return false;
         }
+        any_fuzzy |= !exact;
     }
     any_fuzzy
 }
@@ -216,40 +234,45 @@ fn near(known: &str, typed: &[char], allowed: usize) -> bool {
     if second.is_some_and(|s| first != typed[0] && s != typed[0]) {
         return false;
     }
-    let known: Vec<char> = known.chars().collect();
-    if known.len() + allowed + 1 < typed.len() {
+    if known.len() < typed.len() - 1 {
         return false;
     }
-    for take in typed.len().saturating_sub(1)..=typed.len() + 1 {
-        if take > known.len() {
-            break;
+    // One pass computes the distances to all three eligible prefixes. Only
+    // cells within the edit budget of the diagonal can lead to a match.
+    let m = typed.len();
+    let mut before = vec![0; m + 1];
+    let mut prev: Vec<usize> = (0..=m).collect();
+    let mut row = vec![0; m + 1];
+    let mut last = first;
+    for (offset, ch) in known.chars().take(m + 1).enumerate() {
+        let i = offset + 1;
+        let lo = i.saturating_sub(allowed).max(1);
+        let hi = (i + allowed).min(m);
+        row[lo - 1] = i;
+        let mut best = allowed + 1;
+        for j in lo..=hi {
+            let cost = usize::from(ch != typed[j - 1]);
+            let mut edits = (prev[j] + 1).min(row[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && ch == typed[j - 2] && last == typed[j - 1] {
+                edits = edits.min(before[j - 2] + 1);
+            }
+            row[j] = edits;
+            best = best.min(edits);
         }
-        if distance(&known[..take], typed) <= allowed {
+        if best > allowed {
+            return false;
+        }
+        if i >= m - 1 && row[m] <= allowed {
             return true;
         }
+        if hi < m {
+            row[hi + 1] = allowed + 1;
+        }
+        last = ch;
+        std::mem::swap(&mut before, &mut prev);
+        std::mem::swap(&mut prev, &mut row);
     }
     false
-}
-
-/// Edit distance with insertions, deletions, substitutions and swapped neighbours.
-fn distance(a: &[char], b: &[char]) -> usize {
-    let m = b.len();
-    let mut before: Vec<usize> = Vec::new();
-    let mut prev: Vec<usize> = (0..=m).collect();
-    let mut row = vec![0usize; m + 1];
-    for i in 1..=a.len() {
-        row[0] = i;
-        for j in 1..=m {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (prev[j] + 1).min(row[j - 1] + 1).min(prev[j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(before[j - 2] + 1);
-            }
-            row[j] = best;
-        }
-        before = std::mem::replace(&mut prev, row.clone());
-    }
-    prev[m]
 }
 
 /// What was typed, folded: the words and the year it may name.
@@ -471,6 +494,64 @@ mod tests {
         assert!(key.contains("|the matrix|"), "{key}");
     }
 
+    fn fuzzy_match(title: &str, alt: &str, words: &str) -> bool {
+        super::fuzzy_match(title, alt, &typo_words(words))
+    }
+
+    #[test]
+    fn bounded_search_agrees_with_full_prefix_distances() {
+        fn distance(a: &[char], b: &[char]) -> usize {
+            let m = b.len();
+            let mut before: Vec<usize> = Vec::new();
+            let mut prev: Vec<usize> = (0..=m).collect();
+            let mut row = vec![0usize; m + 1];
+            for i in 1..=a.len() {
+                row[0] = i;
+                for j in 1..=m {
+                    let cost = usize::from(a[i - 1] != b[j - 1]);
+                    let mut best = (prev[j] + 1).min(row[j - 1] + 1).min(prev[j - 1] + cost);
+                    if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                        best = best.min(before[j - 2] + 1);
+                    }
+                    row[j] = best;
+                }
+                before = std::mem::replace(&mut prev, row.clone());
+            }
+            prev[m]
+        }
+
+        // Compare against the unbounded edit matrix across insertions,
+        // missing letters, transpositions, Unicode and truncated keys.
+        for query in ["abcç", "çbçab", "abababab", "abcçabçca"] {
+            let typed: Vec<_> = query.chars().collect();
+            let allowed = if typed.len() >= 8 { 2 } else { 1 };
+            for n in 0..4096usize {
+                let mut known = typed.clone();
+                for k in 0..3 {
+                    let pos = (n >> (4 * k)) % 16;
+                    let i = pos % known.len();
+                    if pos < 4 {
+                        known.remove(i);
+                    } else if pos < 8 {
+                        known.insert(i, 'ç');
+                    } else if pos < 12 {
+                        known[i] = 'b';
+                    } else if i > 0 {
+                        known.swap(i, i - 1);
+                    }
+                }
+                let first_matches = known[0] == typed[0]
+                    || (known[0] == typed[1] && known.get(1) == Some(&typed[0]));
+                let expected = first_matches
+                    && (typed.len() - 1..=typed.len() + 1).any(|len| {
+                        len <= known.len() && distance(&known[..len], &typed) <= allowed
+                    });
+                let key: String = known.iter().collect();
+                assert_eq!(near(&key, &typed, allowed), expected, "{key} vs {query}");
+            }
+        }
+    }
+
     #[test]
     fn a_typo_is_one_or_two_edits_by_length() {
         let key = key_of(&["Interstellar"]);
@@ -484,5 +565,6 @@ mod tests {
         );
         // an exact word alone is not a typo match
         assert!(!fuzzy_match(&key, "", "inter"));
+        assert!(!fuzzy_match("|harbr|", "|harbor|", "harbor"));
     }
 }

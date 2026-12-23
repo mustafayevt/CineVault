@@ -5,6 +5,7 @@ import { Button } from "../../components/Button";
 import { StatusTag } from "../../components/StatusTag";
 import { Switch } from "../../components/Switch";
 import { t } from "../../i18n/catalog";
+import { useFormat } from "../../i18n/useFormat";
 import { CopyButton } from "../disclosure/CopyButton";
 import { Field } from "../../components/Field";
 import { ROW_BLOCK, FormRow } from "../settings/FormParts";
@@ -100,12 +101,14 @@ function detailLine(status: IndexerServiceStatus | null): string {
 
 interface IndexerRowProps {
   indexer: IndexerInfo;
+  lastSuccess: number | undefined;
   now: number;
   busy: boolean;
   onSwitch: (on: boolean) => void;
 }
 
-function IndexerRow({ indexer, now, busy, onSwitch }: IndexerRowProps) {
+function IndexerRow({ indexer, lastSuccess, now, busy, onSwitch }: IndexerRowProps) {
+  const format = useFormat();
   const tag = healthTag(indexer.state);
   const labelId = `torrent-indexer-${indexer.id}__name`;
   return (
@@ -122,11 +125,27 @@ function IndexerRow({ indexer, now, busy, onSwitch }: IndexerRowProps) {
             {indexer.reason}
           </p>
         ) : null}
+        {!indexer.userOff && (indexer.state === "unreachable" || indexer.state === "error") ? (
+          <p className="type-small mt-1 mb-0 text-text-2">
+            {indexer.state === "unreachable"
+              ? t("torrents.issue.connect")
+              : t("torrents.issue.manager")}
+          </p>
+        ) : null}
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
         <StatusTag status={tag.status}>{tag.label}</StatusTag>
         <span className="type-small min-w-28 text-text-muted">
-          {indexer.userOff ? "" : checkedText(indexer.checkedAt, now)}
+          {indexer.userOff ? null : (
+            <>
+              {checkedText(indexer.checkedAt, now)}
+              <span className="block">
+                {lastSuccess === undefined
+                  ? t("torrents.issue.never")
+                  : t("torrents.issue.last", { when: format.dateTime(lastSuccess) })}
+              </span>
+            </>
+          )}
         </span>
         <Switch
           checked={!indexer.userOff}
@@ -309,6 +328,7 @@ export function IndexerServiceCard({
             <IndexerRow
               key={indexer.id}
               indexer={indexer}
+              lastSuccess={service.lastSuccess.get(`indexer:${indexer.id}`)}
               now={now}
               busy={service.working}
               onSwitch={(next) => {

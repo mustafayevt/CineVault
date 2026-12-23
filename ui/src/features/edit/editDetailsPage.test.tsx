@@ -94,6 +94,30 @@ describe("Edit details", () => {
     expect(screen.queryByTestId("edit-foot-bar")).toBeNull();
   });
 
+  it("prevents editing the submitted values until a slow save finishes", async () => {
+    const inner = createSyntheticEditBackend();
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    setEditBackend({
+      ...inner,
+      save: async (...args) => {
+        await pending;
+        return inner.save(...args);
+      },
+    });
+    const user = userEvent.setup();
+    renderEdit();
+    const title = await typeTitle(user, "!");
+    await user.click(
+      within(await screen.findByTestId("edit-foot-bar")).getByRole("button", { name: /Save/ }),
+    );
+    expect(title).toBeDisabled();
+    finish();
+    expect(await screen.findByText("Movie page")).toBeVisible();
+  });
+
   it("counts unsaved changes in the foot bar and saves only what changed", async () => {
     const save = spyBackend();
     const user = userEvent.setup();

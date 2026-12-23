@@ -9,6 +9,7 @@ import { PathText } from "../../components/PathText";
 import { PlaceholderPoster } from "../../components/PlaceholderPoster";
 import { Skeleton } from "../../components/Skeleton";
 import { Tooltip } from "../../components/Tooltip";
+import { WorkspaceToolbar } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { cx } from "../../lib/cx";
@@ -270,11 +271,7 @@ function Page({ page, movieId }: { page: Comparison; movieId: string }) {
       aria-label={t("copies.page.region", { title: name })}
       className="flex h-full min-h-0 flex-col overflow-y-auto"
     >
-      <div className="relative flex h-12 shrink-0 items-center gap-2.5 px-6">
-        <span
-          aria-hidden="true"
-          className="absolute right-6 bottom-0 left-6 h-px bg-line-section"
-        />
+      <WorkspaceToolbar>
         <span className="relative h-[39px] w-[26px] shrink-0 overflow-hidden rounded-(--r-4) bg-surface-active">
           {poster !== null && isImageKey(poster.key) ? (
             <CachedImage imageKey={poster.key} size="list" alt="" className="size-full" />
@@ -298,7 +295,7 @@ function Page({ page, movieId }: { page: Comparison; movieId: string }) {
         <Button variant="ghost" shortcut="Esc" onClick={close}>
           {t("copies.page.cancel")}
         </Button>
-      </div>
+      </WorkspaceToolbar>
 
       <div className="flex flex-col gap-5 px-6 pt-5 pb-6">
         <div className="flex flex-col gap-1">

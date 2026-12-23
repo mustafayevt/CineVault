@@ -715,7 +715,12 @@ impl MatchWork {
         let found = self
             .find_hits(provider, media, &query, subject, request)
             .await;
-        let (mut hits, by_id) = match found {
+        let search::FoundHits {
+            mut hits,
+            by_id,
+            alternative,
+            ..
+        } = match found {
             Ok(found) => found,
             // The provider has no key: the title waits in Needs review with that reason, and is
             // scraped from there once the key is set.
@@ -763,7 +768,8 @@ impl MatchWork {
             check(control)?;
         }
         let provider = &provider;
-        let mut ranked = rank(&query, &hits, subject);
+        let query = alternative.as_ref().unwrap_or(&query);
+        let mut ranked = rank(query, &hits, subject);
 
         if mode == BatchMode::ForceBestMatch {
             let Some(best) = ranked.first() else {
@@ -782,7 +788,7 @@ impl MatchWork {
         {
             // The titles could not decide it. The runtime of the best candidates can.
             ranked = self
-                .rank_with_runtimes(&query, ranked, subject, media, provider, request, control)
+                .rank_with_runtimes(query, ranked, subject, media, provider, request, control)
                 .await?;
             decision = decide(&ranked, &ctx.settings.rules);
         }
@@ -803,6 +809,11 @@ impl MatchWork {
                 .await
             }
             Decision::Review(reason) => {
+                if let Some(spelling) = alternative {
+                    for hit in &mut ranked {
+                        hit.breakdown.matched_spelling = Some(spelling.text.clone());
+                    }
+                }
                 let outcome = blocking(&ctx.db, move |db| {
                     queue_for_review(db, item_id, reason, &ranked)
                 })
@@ -824,13 +835,13 @@ impl MatchWork {
         query: &NormalizedQuery,
         subject: &Subject,
         request: &RequestOptions,
-    ) -> Result<(Vec<SearchHit>, bool), ProviderError> {
+    ) -> Result<search::FoundHits, ProviderError> {
         let found =
             search::find_hits(provider.as_ref(), media, query, &subject.ids, request).await?;
         self.counters
             .searches
             .fetch_add(found.searches, Ordering::Relaxed);
-        Ok((found.hits, found.by_id))
+        Ok(found)
     }
 
     /// Re-ranks `ranked` after filling the runtime of its best candidates from provider details.

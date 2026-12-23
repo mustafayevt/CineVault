@@ -350,6 +350,15 @@ describe("PosterTile", () => {
     expect(screen.getByText("2160p")).toBeInTheDocument();
   });
 
+  it("names a generated title once and leaves space for the copies badge", () => {
+    render(<PosterTile title="Another Film" stage="new" copies={2} />);
+    const button = screen.getByRole("button", { name: /Another Film/ });
+    expect(button).not.toHaveAccessibleName(/Another Film.*Another Film/);
+    const lines = screen.getByTestId("placeholder-poster").querySelectorAll("text");
+    expect(lines.length).toBeGreaterThan(0);
+    expect(Number(lines[lines.length - 1]?.getAttribute("y"))).toBeLessThan(248);
+  });
+
   it("shows a gold outline and a check when selected", () => {
     render(<PosterTile title="Heat" stage="renamed" selected />);
     expect(screen.getByRole("button", { name: /Heat/ })).toHaveAttribute("aria-pressed", "true");

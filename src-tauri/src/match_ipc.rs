@@ -495,6 +495,7 @@ mod tests {
                 search: String::new(),
                 filters: Vec::new(),
                 facets: Vec::new(),
+                groups: Vec::new(),
                 rating_source: None,
             },
             0,

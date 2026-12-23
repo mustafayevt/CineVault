@@ -413,3 +413,43 @@ fn access_denied_on_the_trash_step_stops_the_move_and_resume_or_roll_back_ends_i
         );
     }
 }
+
+#[test]
+fn another_stop_at_each_mutation_of_resume_still_leaves_a_recoverable_title() {
+    fn interrupted() -> Case {
+        let case = Case::new();
+        let first = FaultFs::new(Faults::default());
+        first.shim().stop_after_bytes(512 * 1024);
+        assert!(case.run(&first).is_none());
+        case
+    }
+
+    fn resume(case: &Case, disk: &Arc<FaultFs>) {
+        let service = RecoveryService::new(Arc::clone(&case.lab.db))
+            .with_disk(Arc::new(SharedFaultFs(Arc::clone(disk))));
+        let batch = service.find().unwrap().remove(0);
+        let result = service
+            .resume(&batch.batch_id, None, &mut no_progress())
+            .unwrap();
+        assert_eq!(result.stopped, None);
+    }
+
+    let disk = FaultFs::new(Faults::default());
+    let control = interrupted();
+    resume(&control, &disk);
+    assert_eq!(control.whole(), Some(Whole::New));
+    let count = disk.shim().ops();
+    assert!(count > 0);
+    for at in 0..count {
+        for when in [When::Before, When::After] {
+            let case = interrupted();
+            let disk = FaultFs::new(Faults::default());
+            disk.shim().stop_at(at, when);
+            let stopped = std::panic::catch_unwind(AssertUnwindSafe(|| resume(&case, &disk)))
+                .expect_err("the second move was interrupted");
+            assert!(is_stop(stopped.as_ref()), "unexpected panic at {at}");
+            case.settle(&disk, Finish::Resume, &format!("second stop {when:?} {at}"));
+            assert_eq!(case.whole(), Some(Whole::New));
+        }
+    }
+}

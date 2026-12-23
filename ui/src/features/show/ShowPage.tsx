@@ -13,6 +13,7 @@ import { displayTitle, usePreferOriginalTitle } from "../library/displayTitle";
 import { DetailRequestError } from "../detail/detailBackend";
 import { filesStateOf } from "../detail/filesState";
 import { useDetailWithPortraits } from "../detail/useCastPortraits";
+import { MovieTags } from "../movie/MovieTags";
 import { NfoPanel } from "../movie/NfoPanel";
 import { runNfoAction, selectionScope } from "../nfo/nfoActions";
 import { idMap } from "../ratings/ratingLinks";
@@ -71,11 +72,11 @@ function ShowFacts({ detail, nfoOk }: { detail: ShowDetail; nfoOk: boolean | nul
   return (
     <dl
       data-testid="show-facts"
-      className="m-0 grid grid-cols-[90px_minmax(0,1fr)] gap-y-1.5 text-(length:--fs-13)"
+      className="m-0 grid grid-cols-[90px_minmax(0,1fr)] gap-y-2 text-(length:--fs-13) tabular-nums [overflow-wrap:anywhere] @min-[860px]/pane:border-l @min-[860px]/pane:border-line-kbd @min-[860px]/pane:pl-5"
     >
       {rows.map(([label, value]) => (
         <div key={label} className="contents">
-          <dt className="text-text-muted">{label}</dt>
+          <dt className="text-text-2">{label}</dt>
           <dd className="m-0 min-w-0">{value}</dd>
         </div>
       ))}
@@ -177,8 +178,10 @@ function ShowView({ detail }: { detail: ShowDetail }) {
             {detail.plot}
           </p>
         )}
+        <MovieTags tags={detail.tags} />
         <NfoPanel
           id={nfoId}
+          itemId={detail.id}
           open={nfoOpen}
           nfo={nfo.data}
           error={nfo.error}

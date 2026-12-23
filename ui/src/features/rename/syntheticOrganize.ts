@@ -1,3 +1,4 @@
+import { sampleSize } from "./fileSizeToken";
 import type {
   AppliedDto,
   CompanionsDto,
@@ -279,6 +280,7 @@ const MOVIE_TOKENS = [
   "originalTitle",
   "year",
   "edition",
+  "filesize",
   "videoFormat",
   "videoCodec",
   "mediaSource",
@@ -302,6 +304,7 @@ const TV_TOKENS = [
   "episodeNr",
   "episodeNr2",
   "title",
+  "filesize",
   "videoFormat",
   "mediaSource",
   "hdrformat",
@@ -387,7 +390,8 @@ function renderWith(template: string, lookup: (name: string) => string): string 
   model.tokens.forEach((token, index) => {
     const literal = model.literals[index + 1] ?? "";
     let text = "";
-    if (token.kind === "token") text = lookup(token.name);
+    if (token.kind === "token")
+      text = sampleSize(token.source, lookup === episodeValueOf) ?? lookup(token.name);
     else if (token.kind === "optional") {
       const value = lookup(token.name);
       text = value === "" ? "" : token.prefix + value + token.suffix;

@@ -14,6 +14,7 @@ import type { JobProgress, LifecycleCountsDto } from "../../bindings";
 import { useShellStore } from "../../stores/shell";
 import { useJobProgressStore } from "../jobs/jobProgressStore";
 import { useNotificationStore } from "../notifications/notificationStore";
+import { captureView, persistView, viewSearch } from "../library/savedViews";
 import { setLifecycleBackend } from "../lifecycle/lifecycleBackend";
 import type { PipelineKind } from "../lifecycle/lifecycleBackend";
 import { SIDEBAR_SETTING_KEY, useSettingsStore } from "../settings/settingsStore";
@@ -66,7 +67,16 @@ function job(overrides: Partial<JobProgress> & Pick<JobProgress, "id" | "name">)
   };
 }
 
-const PAGES = ["/library", "/scrape", "/rename", "/drives", "/torrents", "/activity", "/settings"];
+const PAGES = [
+  "/library",
+  "/scrape",
+  "/rename",
+  "/gaps",
+  "/drives",
+  "/torrents",
+  "/activity",
+  "/settings",
+];
 
 function renderSidebar(path = "/library", platform: "windows" | "macos" = "windows") {
   const rootRoute = createRootRoute({ component: () => <SidebarPanel platform={platform} /> });
@@ -105,13 +115,41 @@ afterEach(() => {
 });
 
 describe("the sidebar destinations", () => {
-  it("lists Library, Scrape, Rename, Drives and Torrents in the panel", async () => {
+  it("groups daily destinations, organization tools and smart views in the panel", async () => {
     renderSidebar();
     const panel = await screen.findByRole("navigation", { name: "Main" });
     const names = within(panel)
       .getAllByRole("link")
       .map((link) => link.textContent?.replace(/\d+( low)?$/, ""));
-    expect(names.slice(0, 5)).toEqual(["Library", "Scrape", "Rename", "Drives", "Torrents"]);
+    expect(names.slice(0, 6)).toEqual([
+      "Library",
+      "Torrents",
+      "Drives",
+      "Scrape",
+      "Rename",
+      "Missing titles",
+    ]);
+    expect(within(panel).getByRole("heading", { name: "Organizer" })).toBeVisible();
+    expect(within(panel).getByRole("heading", { name: "Smart views" })).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
+  it("keeps a pinned search accessible beneath Smart views and opens the saved library view", async () => {
+    const view = captureView("Catch up", "tv", "year:2025");
+    expect(persistView(view)).toBeNull();
+    try {
+      const router = renderSidebar("/gaps");
+      const pins = await screen.findByRole("group", { name: "Saved views" });
+      const pin = within(pins).getByRole("link", { name: "Catch up" });
+      expect(pin).toHaveAttribute("title", "TV shows · Catch up");
+      await userEvent.setup().click(pin);
+      await waitFor(() => expect(router.state.location.pathname).toBe("/library"));
+      expect(router.state.location.search).toEqual(viewSearch(view));
+    } finally {
+      act(() => {
+        persistView(view, view, true);
+      });
+    }
   });
 
   it("leaves Rename out while Metadata only is on", async () => {
@@ -121,11 +159,17 @@ describe("the sidebar destinations", () => {
     const names = within(panel)
       .getAllByRole("link")
       .map((link) => link.textContent?.replace(/\d+( low)?$/, ""));
-    expect(names.slice(0, 4)).toEqual(["Library", "Scrape", "Drives", "Torrents"]);
+    expect(names.slice(0, 5)).toEqual([
+      "Library",
+      "Torrents",
+      "Drives",
+      "Scrape",
+      "Missing titles",
+    ]);
     useSettingsStore.setState({ values: {}, status: "ready" });
   });
 
-  it("shows the waiting counts of movies and shows together as soft pills", async () => {
+  it("shows the waiting counts of movies and shows together", async () => {
     renderSidebar();
     // Scrape = not scraped + uncertain + not matched (7 + 2 + 1, and 2 shows).
     expect(await screen.findByRole("link", { name: "Scrape, 12" })).toBeInTheDocument();
@@ -157,7 +201,7 @@ describe("the sidebar destinations", () => {
     expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
     // The active icon is gold on the active fill; the ghost grey must not fight it.
     expect(history.className).toContain("text-gold");
-    expect(history.className).toContain("bg-surface-active");
+    expect(history.className).toContain("bg-gold-tint");
     expect(history.className).not.toContain("text-text-2");
     expect(screen.getByRole("link", { name: "Settings" }).className).toContain("text-text-2");
   });
@@ -192,7 +236,12 @@ describe("collapsing the sidebar", () => {
   it("collapses to icons with named tooltips and remembers the choice", async () => {
     const user = userEvent.setup();
     renderSidebar();
+    expect(await screen.findByRole("img", { name: "CineVault" })).toContainElement(
+      screen.getByTestId("brand-wordmark"),
+    );
     await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
+    expect(screen.queryByTestId("brand-wordmark")).toBeNull();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Main" })).toHaveAttribute(
       "data-collapsed",
       "true",
@@ -215,46 +264,6 @@ describe("collapsing the sidebar", () => {
       "true",
     );
     expect(screen.queryByText("CineVault")).toBeNull();
-  });
-});
-
-describe("back and forward", () => {
-  it("goes back and forward from the logo row, Alt+arrows and the mouse side buttons", async () => {
-    const user = userEvent.setup();
-    const router = renderSidebar("/library");
-    await act(() => router.navigate({ to: "/scrape" }));
-    await act(() => router.navigate({ to: "/rename" }));
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/scrape"));
-    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
-    await waitFor(() => expect(router.state.location.pathname).toBe("/library"));
-    fireEvent.mouseUp(window, { button: 4 });
-    await waitFor(() => expect(router.state.location.pathname).toBe("/scrape"));
-    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
-    await waitFor(() => expect(router.state.location.pathname).toBe("/rename"));
-    fireEvent.mouseUp(window, { button: 3 });
-    await waitFor(() => expect(router.state.location.pathname).toBe("/scrape"));
-  });
-
-  it("stops the webview's own handling, so a press never moves twice", async () => {
-    renderSidebar("/library");
-    await screen.findByRole("navigation", { name: "Main" });
-    const key = new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, cancelable: true });
-    window.dispatchEvent(key);
-    expect(key.defaultPrevented).toBe(true);
-    const side = new MouseEvent("mousedown", { button: 3, cancelable: true });
-    window.dispatchEvent(side);
-    expect(side.defaultPrevented).toBe(true);
-  });
-
-  it("leaves Alt+arrows to a text field", async () => {
-    const router = renderSidebar("/library");
-    await act(() => router.navigate({ to: "/scrape" }));
-    const field = document.createElement("input");
-    document.body.append(field);
-    fireEvent.keyDown(field, { key: "ArrowLeft", altKey: true });
-    expect(router.state.location.pathname).toBe("/scrape");
-    field.remove();
   });
 });
 
@@ -364,12 +373,13 @@ describe("the drives section", () => {
 
   it("shows nothing without drives (the stub until the drives service lands)", async () => {
     renderDrives([]);
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "Drives" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Storage" })).toBeNull());
   });
 
   it("shows free space in the warning colour for a low drive and greys an offline one", async () => {
     renderDrives(drives);
     const low = await screen.findByText(/^41\sGB free$/);
+    expect(screen.getByRole("heading", { name: "Storage" })).toBeVisible();
     expect(low.className).toContain("text-warn");
     expect(screen.getByText("Offline").className).toContain("text-text-disabled");
     const meters = screen.getAllByRole("meter");

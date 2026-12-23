@@ -154,6 +154,9 @@ pub enum SimilaritySource {
 pub struct ScoreBreakdown {
     pub similarity: f64,
     pub similarity_source: SimilaritySource,
+    /// The spelling that found this candidate after a literal search failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_spelling: Option<String>,
     pub year_penalty: f64,
     pub poster_penalty: f64,
     /// Similarity minus the year and poster penalties, before evidence.
@@ -221,6 +224,7 @@ pub fn score_candidate(
         return ScoreBreakdown {
             similarity: 1.0,
             similarity_source: SimilaritySource::ExactId,
+            matched_spelling: None,
             year_penalty: 0.0,
             poster_penalty: 0.0,
             base: 1.0,
@@ -266,6 +270,7 @@ pub fn score_candidate(
     ScoreBreakdown {
         similarity,
         similarity_source,
+        matched_spelling: None,
         year_penalty,
         poster_penalty,
         base,

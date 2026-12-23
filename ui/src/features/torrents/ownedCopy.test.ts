@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   audioRank,
+  episodeCoverage,
   editionOf,
   missingText,
   reasonOf,
@@ -86,6 +87,16 @@ describe("show releases against the episodes held", () => {
       { season: 2, episode: 3 },
     ],
   );
+
+  it("compares partial, overlapping and extreme episode ranges against known episodes", () => {
+    expect(episodeCoverage(span(2, 2, 1, 2), holdings)).toEqual({
+      held: [{ season: 2, episode: 1 }],
+      adds: [{ season: 2, episode: 2 }],
+      left: [{ season: 2, episode: 3 }],
+    });
+    expect(episodeCoverage(span(2, 2, 2, Number.MAX_SAFE_INTEGER), holdings).adds).toHaveLength(2);
+    expect(episodeCoverage(span(2, 2, 3, 1), holdings).left).toHaveLength(2);
+  });
 
   it("marks a release with a missing episode as filling a gap", () => {
     expect(showMarkOf(release({ episodes: span(2, 2) }), holdings)).toBe("gap");

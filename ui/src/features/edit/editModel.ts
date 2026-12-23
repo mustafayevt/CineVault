@@ -112,6 +112,19 @@ export function meaningful(v: EditValue): EditValue {
   return v;
 }
 
+/** Whether text is a real calendar day written year-month-day. */
+function isIsoDate(text: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (match === null) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  );
+}
+
 /**
  * Why a value cannot be saved, in a sentence for the line under the field, or `null` when it is
  * fine. The library checks the same, so a value the form lets through is not refused later.
@@ -120,6 +133,7 @@ export function problemOf(key: string, v: EditValue | undefined): string | null 
   if (key === "title" && v?.type === "text" && v.value.trim() === "") {
     return t("edit.invalid.title");
   }
+  if (v?.type === "date" && v.value !== null && !isIsoDate(v.value)) return t("edit.date.format");
   if (v?.type === "ratings") return ratingsProblem(v);
   const rule = NUMBER_RULES[key];
   if (rule === undefined || v?.type !== "number" || v.value === null) return null;

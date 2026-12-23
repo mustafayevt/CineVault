@@ -27,6 +27,15 @@ export const settings = {
   "settings.appearance.theme.option.dark": "Dark",
   "settings.appearance.theme.option.light": "Light",
   "settings.appearance.theme.option.system": "System",
+  "settings.appearance.palette.title": "Color palette",
+  "settings.appearance.palette.description":
+    "Each palette has a light and a dark version. Choose Classic to restore CineVault’s original colors.",
+  "settings.appearance.palette.keywords": "theme, colors, colours, palette, accent, contrast",
+  "settings.appearance.palette.option.premiere": "Premiere",
+  "settings.appearance.palette.option.classic": "Classic",
+  "settings.appearance.palette.option.harbor": "Harbor",
+  "settings.appearance.palette.option.grove": "Grove",
+  "settings.appearance.palette.option.iris": "Iris",
   "settings.appearance.motion.option.system": "System",
   "settings.appearance.motion.option.reduced": "Reduced",
   "settings.general.locale.option.system": "Match system",
@@ -169,9 +178,15 @@ export const settings = {
   "settings.advanced.log-level.option.debug": "Detailed",
 
   // Settings: sections and settings (titles, descriptions and search keywords)
-  "settings.general.locale.title": "Language and region",
+  "settings.general.language.title": "Interface language",
+  "settings.general.language.description":
+    "The language of menus and controls. Metadata and subtitles keep their own language settings.",
+  "settings.general.language.keywords": "interface, language, translation, menus",
+  "settings.general.language.option.system": "Match system",
+  "settings.general.language.failed": "Could not load {language}. CineVault is using English.",
+  "settings.general.locale.title": "Regional format",
   "settings.general.locale.description":
-    "The interface is in English. Dates, times and numbers follow this region; Match system uses the operating system's setting.",
+    "Dates, times and numbers follow this region. Match system uses the operating system's setting.",
   "settings.general.locale.keywords":
     "date, time, number, language, locale, region, format, decimal",
 
@@ -665,6 +680,15 @@ export const settings = {
   "settingsPage.keys.testing": "Testing",
   "settingsPage.keys.testFor": "Test the {name} key",
   "settingsPage.naming.title": "Naming",
+  "settingsPage.naming.invalidSize": "Choose a file size unit and between 0 and 3 decimal places.",
+  "settingsPage.naming.size": "File size format",
+  "settingsPage.naming.sizeHint":
+    "Choose the format for the next FileSize button you press. Automatic uses MB below 1 GB.",
+  "settingsPage.naming.unit": "File size unit",
+  "settingsPage.naming.auto": "Automatic",
+  "settingsPage.naming.places": "Decimal places",
+  "settingsPage.naming.precision":
+    "{count, plural, one {# decimal place} other {# decimal places}}",
   "settingsPage.naming.example": "Example:",
   "settingsPage.naming.style": "Style",
   "settingsPage.naming.style.hint": "Fills the three templates at once",

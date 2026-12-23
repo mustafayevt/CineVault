@@ -1,9 +1,10 @@
-import { Select } from "../../components/Select";
 import { useSearch } from "@tanstack/react-router";
 
+import { Select } from "../../components/Select";
 import { t } from "../../i18n/catalog";
 import { KeyField } from "../providers/KeyField";
 import { useProviderKeys } from "../providers/useProviderKeys";
+import { SubtitleProvider } from "../subtitles/SubtitleAccount";
 import { FormRow, SettingsSection } from "./FormParts";
 import { OriginalTitleLanguages } from "./OriginalTitleLanguages";
 import { COUNTRIES, LANGUAGES } from "./schema";
@@ -173,6 +174,7 @@ export function ProvidersSection() {
           />
         </div>
       </FormRow>
+      <SubtitleProvider />
       <OriginalTitleLanguages />
     </SettingsSection>
   );

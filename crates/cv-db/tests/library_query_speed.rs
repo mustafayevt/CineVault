@@ -196,31 +196,26 @@ fn synthetic_movie(rng: &mut Lcg, n: usize, people: &[String]) -> Item {
     item
 }
 
-fn build_library(db: &Database) -> usize {
+fn build_library(db: &Database, count: usize) -> usize {
     let mut rng = Lcg(42);
     let people: Vec<String> = FIRST_NAMES
         .iter()
         .flat_map(|f| LAST_NAMES.iter().map(move |l| format!("{f} {l}")))
         .collect();
-    let mut movies: Vec<Item> = (0..LIBRARY_SIZE)
-        .map(|n| synthetic_movie(&mut rng, n, &people))
-        .collect();
-    // A known director, credited on a small, fixed share of the library.
-    let mut villeneuve = 0;
-    for movie in movies.iter_mut().skip(7).step_by(1_500) {
-        movie.core.credits[0] = Credit::new(CreditKind::Director, "Denis Villeneuve", "");
-        villeneuve += 1;
-    }
     db.write(move |tx| {
-        for m in &movies {
-            repo::insert_item(tx, m)?;
+        let mut villeneuve = 0;
+        for n in 0..count {
+            let mut movie = synthetic_movie(&mut rng, n, &people);
+            if n % 1_500 == 7 {
+                movie.core.credits[0] = Credit::new(CreditKind::Director, "Denis Villeneuve", "");
+                villeneuve += 1;
+            }
+            repo::insert_item(tx, &movie)?;
         }
-        // What the app does after a bulk import, so the planner has statistics.
         tx.execute_batch("ANALYZE")?;
-        Ok(())
+        Ok(villeneuve)
     })
-    .unwrap();
-    villeneuve
+    .unwrap()
 }
 
 fn timed<T>(what: &str, f: impl FnOnce() -> T) -> (T, Duration) {
@@ -235,7 +230,7 @@ fn timed<T>(what: &str, f: impl FnOnce() -> T) -> (T, Duration) {
 fn first_page_of_filtered_sorted_and_searched_queries_is_fast_on_20k_items() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(dir.path().join("library.db")).unwrap();
-    let (villeneuve, built) = timed("build 20k library", || build_library(&db));
+    let (villeneuve, built) = timed("build 20k library", || build_library(&db, LIBRARY_SIZE));
     eprintln!("(built in {built:?})");
     let total = db
         .read(|c| repo::count_items(c, &ItemQuery::new(ItemKind::Movie)))
@@ -460,4 +455,39 @@ fn first_page_of_filtered_sorted_and_searched_queries_is_fast_on_20k_items() {
         assert!(page.items.len() <= PAGE);
         assert!(took < budget(), "facet {name} took {took:?}");
     }
+}
+
+/// Run explicitly with `cargo test -p cv-db --test library_query_speed selection_100k -- --ignored --nocapture`.
+#[test]
+#[ignore = "measures a 100,000-title library on an otherwise idle machine"]
+fn selection_100k() {
+    const COUNT: usize = 100_000;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(dir.path().join("library.db")).unwrap();
+    timed("build 100k library", || build_library(&db, COUNT));
+    let query = ItemQuery::new(ItemKind::Movie).sort_by(SortKey::asc(SortField::Title));
+    let (index, _) = timed("100k IDs and counted sizes", || {
+        db.read(|conn| repo::query::selection_index(conn, &query))
+            .unwrap()
+    });
+    assert_eq!(index.len(), COUNT);
+    let unique: std::collections::HashSet<_> = index.iter().map(|(id, _)| *id).collect();
+    assert_eq!(unique.len(), COUNT);
+    for offset in [0, COUNT / 2, COUNT - 120] {
+        let (rows, _) = timed(&format!("page at {offset}"), || {
+            db.read(|conn| repo::list_items_at(conn, &query, offset, 120))
+                .unwrap()
+        });
+        assert_eq!(rows.len(), 120);
+        assert!(
+            rows.iter()
+                .zip(&index[offset..])
+                .all(|(row, (id, _))| row.id == *id)
+        );
+    }
+    let (matches, _) = timed("full-text director search at 100k", || {
+        db.read(|conn| fts::search(conn, "villeneuve", 1000))
+            .unwrap()
+    });
+    assert_eq!(matches.len(), (COUNT - 7).div_ceil(1_500));
 }

@@ -42,15 +42,14 @@ export function showMetaLine(detail: ShowDetail): string {
   const seasons = detail.seasons.filter(
     (season) => season.number > 0 && season.episodes > 0,
   ).length;
+  const regular = detail.episodes.filter((row) => row.season > 0);
   return [
     yearSpan(detail.year, detail.year_end, detail.status),
     detail.certification,
     runtimeLabel(detail.runtime_minutes),
     detail.genres.join(", "),
     seasons > 0 ? t("tv.meta.seasons", { count: seasons }) : "",
-    detail.episodes.length > 0
-      ? t("tv.meta.episodes", { count: episodeCount(detail.episodes) })
-      : "",
+    regular.length > 0 ? t("tv.meta.episodes", { count: episodeCount(regular) }) : "",
   ]
     .filter((part) => part !== "")
     .join(" · ");

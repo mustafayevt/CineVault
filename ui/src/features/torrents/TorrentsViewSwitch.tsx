@@ -4,6 +4,8 @@ import { SegmentedControl } from "../../components/SegmentedControl";
 import { t } from "../../i18n/catalog";
 import { useWishlistNewCount } from "./wishlistQueries";
 
+import "./torrentsPage.css";
+
 type View = "search" | "wishlist";
 
 /**
@@ -15,6 +17,7 @@ export function TorrentsViewSwitch({ value }: { value: View }) {
   const fresh = useWishlistNewCount();
   return (
     <SegmentedControl<View>
+      variant="heading"
       aria-label={t("wishlist.switch")}
       className="shrink-0"
       options={[

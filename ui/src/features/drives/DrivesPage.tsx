@@ -7,6 +7,7 @@ import { IconButton } from "../../components/IconButton";
 import { Menu } from "../../components/Menu";
 import { MenuItem } from "../../components/MenuItem";
 import { Skeleton } from "../../components/Skeleton";
+import { WorkspaceEmpty, WorkspaceError } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { showToast } from "../toasts/toastStore";
@@ -31,15 +32,11 @@ function headerText(drives: readonly Drive[]): string {
 function Empty() {
   const navigate = useNavigate();
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-      <h2 className="m-0 text-(length:--fs-16) font-(weight:--fw-700)">
-        {t("drivesPage.empty.title")}
-      </h2>
-      <p className="m-0 max-w-[48ch] text-text-2">{t("drivesPage.empty.body")}</p>
+    <WorkspaceEmpty heading={t("drivesPage.empty.title")} description={t("drivesPage.empty.body")}>
       <Button onClick={() => void navigate({ to: "/settings", search: { section: "library" } })}>
         {t("drivesPage.empty.action")}
       </Button>
-    </div>
+    </WorkspaceEmpty>
   );
 }
 
@@ -99,17 +96,24 @@ export function DrivesPage() {
       {overview.isPending ? (
         <div
           aria-busy="true"
-          className="flex w-[380px] shrink-0 flex-col gap-2.5 border-r border-solid border-line-section px-6 py-4"
+          aria-label={t("drivesPage.cards")}
+          className="flex w-[380px] shrink-0 flex-col gap-2.5 border-r border-solid border-line-section px-6 py-4 @max-[860px]/pane:w-full @max-[860px]/pane:flex-row @max-[860px]/pane:overflow-hidden @max-[860px]/pane:border-r-0 @max-[860px]/pane:border-b @max-[640px]/pane:px-4"
         >
           {[0, 1, 2].map((n) => (
-            <Skeleton key={n} shape="tile" aspect="380 / 150" />
+            <Skeleton
+              key={n}
+              shape="tile"
+              aspect="380 / 150"
+              className="shrink-0 @max-[860px]/pane:max-w-[300px]"
+            />
           ))}
         </div>
       ) : overview.isError && drives.length === 0 ? (
-        <div role="alert" className="flex flex-1 flex-col items-start gap-2 px-6 pt-4">
-          <p className="m-0 text-danger">{t("drivesPage.error")}</p>
-          <Button onClick={() => void overview.refetch()}>{t("drivesPage.retry")}</Button>
-        </div>
+        <WorkspaceError
+          message={t("drivesPage.error")}
+          retry={t("drivesPage.retry")}
+          onRetry={() => void overview.refetch()}
+        />
       ) : drives.length === 0 ? (
         <Empty />
       ) : (

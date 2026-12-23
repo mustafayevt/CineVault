@@ -3,7 +3,7 @@ import { copyText } from "../disclosure/copy";
 import { notify } from "../notifications/notificationStore";
 import { showToast } from "../toasts/toastStore";
 import { TorrentRequestError, currentTorrentBackend } from "./torrentBackend";
-import type { TorrentRelease } from "./torrentBackend";
+import type { TorrentBackend, TorrentRelease } from "./torrentBackend";
 
 /** Copies the magnet link of a release; says so, or says why it could not. */
 export async function copyMagnet(release: Pick<TorrentRelease, "magnet">): Promise<boolean> {
@@ -27,12 +27,57 @@ function messageOf(error: unknown): string {
 /** What handing a release over needs: its magnet link, else its `.torrent` file and name. */
 export type Handoff = Pick<TorrentRelease, "magnet" | "torrentUrl" | "name">;
 
+const active = new WeakMap<TorrentBackend, Set<string>>();
+
+function identity({ magnet, torrentUrl }: Handoff) {
+  if (!magnet) return torrentUrl;
+  try {
+    const hash = new URL(magnet).searchParams.getAll("xt").find((t) => /^urn:btih:/i.test(t));
+    return hash?.toLowerCase() ?? magnet;
+  } catch {
+    return magnet;
+  }
+}
+
 export async function openRelease(release: Handoff): Promise<boolean> {
-  if (release.magnet === null) return downloadTorrent(release);
+  const backend = currentTorrentBackend();
+  const key = identity(release);
+  if (!key) return false;
+  const pending = active.get(backend) ?? new Set<string>();
+  if (pending.has(key)) return false;
+  active.set(backend, pending);
+  pending.add(key);
+  let opened = false;
+  try {
+    opened = await requestHandoff(backend, release);
+    if (!opened) return false;
+    if (backend.browserHandoff) {
+      showToast({
+        message: t("torrents.toast.browser"),
+        ...(release.magnet
+          ? {
+              action: {
+                label: t("torrents.action.copyMagnet"),
+                onClick: () => void copyMagnet(release),
+              },
+            }
+          : {}),
+      });
+      return false;
+    }
+    showToast({ message: t("torrents.toast.sent") });
+    return true;
+  } finally {
+    if (opened) window.setTimeout(() => pending.delete(key), 2000);
+    else pending.delete(key);
+  }
+}
+
+async function requestHandoff(backend: TorrentBackend, release: Handoff): Promise<boolean> {
+  if (release.magnet === null) return downloadTorrent(backend, release);
   const magnet = release.magnet;
   try {
-    await currentTorrentBackend().openMagnet(magnet);
-    showToast({ message: t("torrents.toast.sent") });
+    await backend.openMagnet(magnet);
     return true;
   } catch (error) {
     switch (code(error)) {
@@ -64,11 +109,10 @@ export async function openRelease(release: Handoff): Promise<boolean> {
 }
 
 /** Downloads the `.torrent` file of a release and opens it in the person's torrent app. */
-async function downloadTorrent(release: Handoff): Promise<boolean> {
+async function downloadTorrent(backend: TorrentBackend, release: Handoff): Promise<boolean> {
   if (release.torrentUrl === null) return false;
   try {
-    await currentTorrentBackend().openTorrentFile(release.torrentUrl, release.name);
-    showToast({ message: t("torrents.toast.sent") });
+    await backend.openTorrentFile(release.torrentUrl, release.name);
     return true;
   } catch (error) {
     if (code(error) === "no_handler") {

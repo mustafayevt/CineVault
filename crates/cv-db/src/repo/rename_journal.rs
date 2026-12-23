@@ -6,10 +6,11 @@
 //! `done` rows of a batch in reverse and marks them `undone`.
 //!
 //! Paths in the journal are absolute with the native separators, like the paths of the library
-//! rows. [`repoint_file`] and [`repoint_folder`] move the library rows (`media_file`, `item.path`)
+//! rows. [`repoint_file`] and [`repoint_folder`] move the library rows and NFO observations
 //! to a new location, so a caller can finish an operation and update the library in one
 //! transaction, with no rescan. No row is ever deleted.
 
+use cv_fs::paths::key;
 use rusqlite::{Connection, Row, params};
 
 use super::library_ops::lies_under;
@@ -423,6 +424,10 @@ pub fn repoint_file(conn: &Connection, from: &str, to: &str) -> DbResult<u64> {
         ),
         params![new_dir, new_name, old_dir, old_name],
     )?;
+    // Observations have their own normalized keys and may exist before a media_file
+    // row does. On collision retain both versions, including the destination's.
+    conn.prepare_cached("UPDATE OR IGNORE nfo_revision SET path = ?2 WHERE path = ?1")?
+        .execute(params![key(from.as_ref()), key(to.as_ref())])?;
     Ok(u64::try_from(changed).unwrap_or(u64::MAX))
 }
 
@@ -446,6 +451,7 @@ pub fn repoint_folder(conn: &Connection, from: &str, to: &str) -> DbResult<u64> 
             params![new, old_len, old],
         )?;
     }
+    super::nfo_revision::repoint_folder(conn, old, new)?;
     reassign_data_sources(conn, new)?;
     Ok(u64::try_from(changed).unwrap_or(u64::MAX))
 }
@@ -551,7 +557,7 @@ mod tests {
     use cv_domain::{Item, MediaFile, MediaFileType};
 
     use super::*;
-    use crate::repo::{get_item, insert_item};
+    use crate::repo::{get_item, insert_item, nfo_revision};
 
     fn memory_db() -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -841,6 +847,55 @@ mod tests {
         );
         assert_eq!(get(sibling).path, "D:\\Movies\\Heat 2");
         assert_eq!(get(sibling).media_files[0].directory, "D:\\Movies\\Heat 2");
+    }
+
+    #[test]
+    fn nfo_observations_follow_folder_and_file_moves_and_undo_without_crossing_boundaries() {
+        let conn = memory_db();
+        let known = |path: &str| nfo_revision::get(&conn, &key(path.as_ref())).unwrap();
+        let folder = r"D:\Movies\Héat_%";
+        let moved = "E:/Archive/Film";
+        let original = "D:/Movies/Héat_%/extras/one.nfo";
+        let sibling = "D:/Movies/Héat_% 2/extras/one.nfo";
+        let other = "D:/Movies/Héat_123/extras/one.nfo";
+        let nested = "E:/Archive/Film/extras/one.nfo";
+        let renamed = "E:/Archive/Film/extras/two.nfo";
+        for path in [original, sibling, other] {
+            nfo_revision::set(&conn, &key(path.as_ref()), Some(path)).unwrap();
+        }
+        repoint_folder(&conn, folder, moved).unwrap();
+        assert_eq!(known(original), None);
+        assert_eq!(known(nested).as_deref(), Some(original));
+        assert_eq!(known(sibling).as_deref(), Some(sibling));
+        assert_eq!(known(other).as_deref(), Some(other));
+
+        repoint_file(&conn, nested, renamed).unwrap();
+        assert_eq!(known(nested), None);
+        assert_eq!(known(renamed).as_deref(), Some(original));
+        repoint_file(&conn, renamed, nested).unwrap();
+        repoint_folder(&conn, moved, folder).unwrap();
+        assert_eq!(known(renamed), None);
+        assert_eq!(known(nested), None);
+        assert_eq!(known(original).as_deref(), Some(original));
+    }
+
+    #[test]
+    fn moving_an_nfo_never_replaces_a_destination_observation() {
+        let conn = memory_db();
+        let source = "/old/movie.nfo";
+        let dest = "/new/movie.nfo";
+        nfo_revision::set(&conn, source, Some("first")).unwrap();
+        nfo_revision::set(&conn, dest, Some("second")).unwrap();
+        repoint_file(&conn, source, dest).unwrap();
+        repoint_folder(&conn, "/old", "/new").unwrap();
+        assert_eq!(
+            nfo_revision::get(&conn, dest).unwrap().as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            nfo_revision::get(&conn, source).unwrap().as_deref(),
+            Some("first")
+        );
     }
 
     #[test]

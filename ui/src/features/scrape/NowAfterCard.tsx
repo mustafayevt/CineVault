@@ -26,9 +26,9 @@ function Row({
 }) {
   return (
     <>
-      <dt className="text-text-muted">{label}</dt>
-      <dd className="m-0 min-w-0 truncate">{now}</dd>
-      <dd className={cx("m-0 min-w-0 truncate", warn && "text-warn")}>{after}</dd>
+      <dt className="text-text-muted [overflow-wrap:anywhere]">{label}</dt>
+      <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{now}</dd>
+      <dd className={cx("m-0 min-w-0 [overflow-wrap:anywhere]", warn && "text-warn")}>{after}</dd>
     </>
   );
 }

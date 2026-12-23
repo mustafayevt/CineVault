@@ -59,6 +59,10 @@ const columnsOf = async () => {
 };
 
 describe("poster size geometry", () => {
+  it("fits six medium covers with the full desktop sidebar and scrollbar", () => {
+    expect(gridGeometry(1440 - 224 - 10).columns).toBe(6);
+  });
+
   it("fits fewer, wider posters as the size grows and keeps the default as it was", () => {
     const small = gridGeometry(1200, POSTER_SIZES.s);
     const medium = gridGeometry(1200, POSTER_SIZES.m);

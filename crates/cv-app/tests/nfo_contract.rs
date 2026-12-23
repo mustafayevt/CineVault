@@ -179,6 +179,7 @@ fn set_contract(s: &SetFields) -> Vec<(&'static str, Goes)> {
         english_title: _,
         sort_title: _,
         missing_movies: _,
+        upcoming_movies: _,
     } = s;
     vec![
         (
@@ -189,6 +190,10 @@ fn set_contract(s: &SetFields) -> Vec<(&'static str, Goes)> {
         (
             "missing_movies",
             Library("derived from the provider's collection list"),
+        ),
+        (
+            "upcoming_movies",
+            Library("dated future entries in the provider list"),
         ),
     ]
 }

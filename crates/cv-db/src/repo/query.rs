@@ -677,7 +677,8 @@ pub(crate) fn fill_copies(conn: &Connection, items: &mut [ItemSummary]) -> DbRes
         return Ok(());
     }
     let mut sizes: HashMap<ItemId, (u8, u8)> = HashMap::new();
-    for group in super::copies::copy_groups(conn)? {
+    let ids = items.iter().map(|i| i.id).collect::<Vec<_>>();
+    for group in super::copies::page_copy_groups(conn, &ids)? {
         let size = u8::try_from(group.members.len()).unwrap_or(u8::MAX);
         let open = if group.is_open() { size } else { 0 };
         for id in group.members {
@@ -840,15 +841,37 @@ fn copies_position_sql(
     Ok(Some(sql))
 }
 
-fn list_sorted(
-    conn: &Connection,
+/// The selection index uses the same ordering and filtering as the visible page, in a single
+/// SQLite snapshot. No table facts, images, lifecycle badges or descriptions are loaded.
+///
+/// # Errors
+/// Returns the query error if the list cannot be read.
+pub fn selection_index(conn: &Connection, query: &ItemQuery) -> DbResult<Vec<(ItemId, u64)>> {
+    let position = match &query.copies {
+        Some(members) => copies_position_sql(conn, query, members)?,
+        None => None,
+    };
+    let columns = format!("item.id, {}", TOTAL_FILE_SIZE.as_str());
+    let (sql, _) = sorted_sql(query, position.as_deref(), None, &columns)?;
+    let mut stmt = conn.prepare_cached(&sql.text)?;
+    let mut rows = stmt.query(params_from_iter(sql.params.iter()))?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next()? {
+        let bytes: i64 = row.get(1)?;
+        entries.push((
+            ItemId(row.get(0)?),
+            u64::try_from(bytes).unwrap_or_default(),
+        ));
+    }
+    Ok(entries)
+}
+
+fn sorted_sql(
     query: &ItemQuery,
     position: Option<&str>,
     after: Option<&Cursor>,
-    offset: usize,
-    limit: usize,
-) -> DbResult<Page> {
-    let limit = limit.max(1);
+    columns: &str,
+) -> DbResult<(Sql, usize)> {
     let mut keys = query.keys();
     if position.is_some() {
         keys.insert(0, SortKey::asc(SortField::CopyGroup));
@@ -868,9 +891,11 @@ fn list_sorted(
 
     let mut sql = Sql::default();
     sql.push("SELECT ");
-    sql.push(ItemSummary::COLUMNS);
-    for (i, (expr, _)) in exprs.iter().enumerate() {
-        sql.push(&format!(", {expr} AS s{i}"));
+    sql.push(columns);
+    if columns == ItemSummary::COLUMNS {
+        for (i, (expr, _)) in exprs.iter().enumerate() {
+            sql.push(&format!(", {expr} AS s{i}"));
+        }
     }
     sql.push(" FROM item");
     write_where(&mut sql, query)?;
@@ -899,6 +924,19 @@ fn list_sorted(
     }
     sql.push(", item.id ");
     sql.push(id_dir.sql());
+    Ok((sql, keys.len()))
+}
+
+fn list_sorted(
+    conn: &Connection,
+    query: &ItemQuery,
+    position: Option<&str>,
+    after: Option<&Cursor>,
+    offset: usize,
+    limit: usize,
+) -> DbResult<Page> {
+    let limit = limit.max(1);
+    let (mut sql, key_count) = sorted_sql(query, position, after, ItemSummary::COLUMNS)?;
     sql.push(" LIMIT ");
     sql.bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX));
     if offset > 0 {
@@ -917,7 +955,7 @@ fn list_sorted(
             break;
         }
         let item = ItemSummary::from_row(row)?;
-        let values = (0..keys.len())
+        let values = (0..key_count)
             .map(|i| CursorValue::from_sql(row.get::<_, Value>(format!("s{i}").as_str())?))
             .collect::<DbResult<Vec<_>>>()?;
         last = Some(Cursor {

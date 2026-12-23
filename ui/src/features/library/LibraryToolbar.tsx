@@ -1,12 +1,13 @@
-import { ChevronDown, LayoutGrid, RefreshCw, Table2 } from "lucide-react";
+import { ArrowDownWideNarrow, ChevronDown, LayoutGrid, RefreshCw, Table2 } from "lucide-react";
 
 import { Button } from "../../components/Button";
-import { IconButton } from "../../components/IconButton";
+import { Icon } from "../../components/Icon";
+import { Tooltip } from "../../components/Tooltip";
 import { Menu, MenuRadioGroup, MenuRadioItem } from "../../components/Menu";
 import { SegmentedControl } from "../../components/SegmentedControl";
+import { WorkspaceToolbar } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
-import { cx } from "../../lib/cx";
 import { ReloadMediaInfoButton } from "../mediainfo/ReloadMediaInfoButton";
 import type { LibrarySortKey } from "./libraryBackend";
 import { SORT_CHOICES, SORT_KEYS, SORT_LABEL, sortChoiceOf } from "./sortChoices";
@@ -19,6 +20,7 @@ import type { PaneFit } from "./usePaneFit";
 
 interface LibraryToolbarProps {
   type: LibraryType;
+  savedViews?: React.ReactNode;
   /** The three counts of the type switch; undefined while unknown. */
   counts: { movies?: number; tv?: number; collections?: number };
   onType: (type: LibraryType) => void;
@@ -41,7 +43,7 @@ interface LibraryToolbarProps {
 /**
  * The toolbar: the Movies | TV shows | Collections
  * switch with counts, then at the right the sort menu (grid) or the Columns menu (table), the
- * grid and table switch, Reload media info and the scan button. 48px high with the section hairline under it, on the
+ * grid and table switch, Reload media info and the scan button. With the section hairline under it, on the
  * 24px content inset, controls on one centre line. In a phone-wide pane it takes two rows: the type
  * switch across the width, then the sort menu at the left and the view switch and buttons at the
  * right; the poster size gives way there (two posters fill the row at any size but L).
@@ -49,6 +51,7 @@ interface LibraryToolbarProps {
 export function LibraryToolbar({
   type,
   counts,
+  savedViews,
   onType,
   fit = "wide",
   view,
@@ -70,19 +73,16 @@ export function LibraryToolbar({
   // On a phone the table keeps only the title, quality and stage: the sort menu sorts by the rest.
   const sortMenu = titles && (view === "grid" || fit === "phone");
   return (
-    <div
-      className={cx(
-        "relative flex h-12 shrink-0 items-center gap-2.5 px-6",
-        "@max-[640px]/pane:h-auto @max-[640px]/pane:flex-wrap @max-[640px]/pane:gap-y-2 @max-[640px]/pane:py-2",
-      )}
+    <WorkspaceToolbar
+      wrap
+      className="@min-[860px]/pane:min-h-16 @max-[640px]/pane:gap-x-1 @max-[640px]/pane:gap-y-1"
     >
-      {/* The section hairline starts and ends at the content inset. */}
-      <span aria-hidden="true" className="absolute right-6 bottom-0 left-6 h-px bg-line-section" />
       <SegmentedControl<LibraryType>
+        variant="heading"
         aria-label={t("library.type.label")}
         value={type}
         onChange={onType}
-        className="@max-[640px]/pane:flex @max-[640px]/pane:w-full @max-[640px]/pane:[&>button]:flex-1"
+        className="max-w-full overflow-x-auto [scrollbar-width:none] @max-[640px]/pane:flex @max-[640px]/pane:w-full @max-[640px]/pane:[&>button]:flex-1 @max-[640px]/pane:[&>button]:px-1 @max-[420px]/pane:[&>button]:flex-col @max-[420px]/pane:[&>button]:gap-0.5 @max-[375px]/pane:[&>button]:px-0 @max-[375px]/pane:[&>button]:text-(length:--fs-12)"
         options={[
           { value: "movies", label: t("library.type.movies"), count: count(counts.movies) },
           { value: "tv", label: t("library.type.tv"), count: count(counts.tv) },
@@ -100,8 +100,15 @@ export function LibraryToolbar({
           align="end"
           aria-label={t("library.sortBy.label")}
           trigger={
-            <Button variant="ghost" trailingIcon={ChevronDown}>
-              {choice === null ? t("library.sortBy.custom") : t(SORT_LABEL[choice])}
+            <Button
+              variant="ghost"
+              trailingIcon={ChevronDown}
+              className="@max-[640px]/pane:min-w-0 @max-[640px]/pane:shrink @max-[640px]/pane:px-1.5 @max-[375px]/pane:gap-0.5"
+            >
+              <Icon icon={ArrowDownWideNarrow} className="hidden @max-[375px]/pane:block" />
+              <span className="truncate @max-[375px]/pane:sr-only">
+                {choice === null ? t("library.sortBy.custom") : t(SORT_LABEL[choice])}
+              </span>
             </Button>
           }
         >
@@ -166,14 +173,22 @@ export function LibraryToolbar({
           />
         </>
       )}
+      {savedViews}
       {titles && <ReloadMediaInfoButton />}
-      <IconButton
-        icon={RefreshCw}
-        aria-label={t("library.scan")}
-        disabled={scanning}
-        onClick={onScan}
-        {...(titles ? {} : { className: "@max-[640px]/pane:ml-auto" })}
-      />
-    </div>
+      <Tooltip content={t("library.scan")}>
+        <Button
+          variant="primary"
+          icon={RefreshCw}
+          aria-label={t("library.scan")}
+          disabled={scanning}
+          onClick={onScan}
+          className={titles ? "@max-[860px]/pane:px-1.5" : "@max-[640px]/pane:ml-auto"}
+        >
+          <span className={titles ? "@max-[860px]/pane:sr-only" : undefined}>
+            {t("library.scan.action")}
+          </span>
+        </Button>
+      </Tooltip>
+    </WorkspaceToolbar>
   );
 }

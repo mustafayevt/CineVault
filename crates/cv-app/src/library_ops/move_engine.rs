@@ -627,7 +627,12 @@ impl ItemRows {
             return false;
         };
         let (old, new) = (Path::new(old), Path::new(new));
-        let is_dir = |path: &Path| fs.meta(path).ok().flatten().is_some_and(|m| m.is_dir);
+        let is_dir = |path: &Path| {
+            fs.meta(path)
+                .ok()
+                .flatten()
+                .is_some_and(|m| m.is_dir && !m.is_link)
+        };
         if !crate::organize::volume_reachable(new) {
             return false;
         }
@@ -866,8 +871,8 @@ pub struct MoveEngine<'a> {
     fs: &'a dyn MoveFs,
     journal: &'a mut dyn JournalStore,
     control: Option<Arc<MoveControl>>,
-    /// The data source roots, to find the trash folder of the destination for an undo.
-    roots: Vec<PathBuf>,
+    /// The data source roots bound recovery path checks and locate the trash for undo.
+    roots: Option<Vec<PathBuf>>,
     bytes_done: u64,
     bytes_total: u64,
     done_titles: usize,
@@ -891,7 +896,7 @@ impl<'a> MoveEngine<'a> {
             fs,
             journal,
             control: None,
-            roots: Vec::new(),
+            roots: None,
             bytes_done: 0,
             bytes_total: 0,
             done_titles: 0,
@@ -919,10 +924,10 @@ impl<'a> MoveEngine<'a> {
         self
     }
 
-    /// The roots of the data sources (needed by undo, to find the destination's trash folder).
+    /// The roots of the data sources used for recovery and undo.
     #[must_use]
     pub fn with_roots(mut self, roots: Vec<PathBuf>) -> Self {
-        self.roots = roots;
+        self.roots = Some(roots);
         self
     }
 
@@ -1146,6 +1151,11 @@ impl<'a> MoveEngine<'a> {
     fn rename_folder(&mut self, commit: &Step, from: &Path, to: &Path) -> Result<(), Fail> {
         let src = self.meta(from)?;
         let dst = self.meta(to)?;
+        if src.is_some_and(|m| m.is_link || !m.is_dir) || dst.is_some_and(|m| m.is_link) {
+            return Err(Fail::Stop(
+                "The title folder was replaced. Check both locations before resuming.".to_owned(),
+            ));
+        }
         if src.is_none() && dst.is_some_and(|m| m.is_dir) {
             // A run that stopped after the rename.
             return self.complete_commit(commit);
@@ -1381,7 +1391,10 @@ impl<'a> MoveEngine<'a> {
                 .and_then(|id| titles.get(id))
                 .cloned()
                 .unwrap_or_default();
-            let outcome = if item.across() {
+            let outcome = if let Err(reason) = self.validate_recovery_paths(item) {
+                self.mark_stopped(item, &reason)?;
+                JobOutcome::Stopped(reason)
+            } else if item.across() {
                 self.drive(item, None, true, progress)?
             } else {
                 self.rename_item(item, progress)?
@@ -1413,11 +1426,10 @@ impl<'a> MoveEngine<'a> {
             Err(Fail::Journal(error)) => Err(error.into()),
             Err(Fail::Canceled) => {
                 if rows.committed() {
-                    // Whole in the new place: finish the originals and stop.
-                    let notes = self
-                        .trash_originals(rows)
-                        .map_err(|f| self.journal_only(f))?;
-                    return Ok(placed(rows, notes));
+                    // Cancellation during a resumed verification cannot authorize cleanup.
+                    let reason = "Verification was cancelled. Resume to check the new files before moving the originals to trash.".to_owned();
+                    self.mark_stopped(rows, &reason)?;
+                    return Ok(JobOutcome::Stopped(reason));
                 }
                 let taken = self.take_back(rows, TakeBack::Rollback)?;
                 let _ = taken;
@@ -1457,15 +1469,6 @@ impl<'a> MoveEngine<'a> {
         Ok(())
     }
 
-    fn journal_only(&self, fail: Fail) -> MoveError {
-        match fail {
-            Fail::Journal(error) => error.into(),
-            Fail::Canceled | Fail::Mismatch(_) | Fail::Stop(_) | Fail::CrossesDevices => {
-                MoveError::Invalid("the move stopped".to_owned())
-            }
-        }
-    }
-
     fn copy_commit_trash(
         &mut self,
         rows: &mut ItemRows,
@@ -1499,8 +1502,13 @@ impl<'a> MoveEngine<'a> {
                     let rel = relative(&stage, Path::new(&step.entry.to));
                     if step.done() {
                         if reverify && !self.still_matches(&step, &stage, &to)? {
-                            // Ours, and no longer what the original is: copy it again.
-                            self.discard_copy(&step, &stage, &to);
+                            // Never remove a placed file to try to recreate it in staging.
+                            // copy_file checks the source again before replacing a staged copy.
+                            if !staging {
+                                return Err(Fail::Stop(format!(
+                                    "The new copy of {rel} is missing or different. Check both folders before resuming."
+                                )));
+                            }
                             self.journal.complete(
                                 &step.entry,
                                 &Completion::Failed(format!("{STOPPED_PREFIX}copy again")),
@@ -1510,7 +1518,7 @@ impl<'a> MoveEngine<'a> {
                         }
                     }
                     self.report(progress, &rel, MovePhase::Copying);
-                    rows.copies[index] = self.copy_file(&step, &rel, progress)?;
+                    rows.copies[index] = self.copy_file(&step, &to, &rel, progress)?;
                 }
                 // Files that arrived in the old folder while it was copied (a subtitle, an
                 // image) come along too, journaled first like the others. Once the staging
@@ -1544,6 +1552,8 @@ impl<'a> MoveEngine<'a> {
                 first = before;
             }
             self.commit_title(rows, &commit, &to, &stage)?;
+        } else if reverify {
+            self.check_placed_files(rows, &from, &to, progress)?;
         }
         self.report(progress, "", MovePhase::Finishing);
         self.trash_originals(rows)
@@ -1577,6 +1587,7 @@ impl<'a> MoveEngine<'a> {
     fn copy_file(
         &mut self,
         step: &Step,
+        destination: &Path,
         rel: &str,
         progress: ProgressFn<'_>,
     ) -> Result<Step, Fail> {
@@ -1585,30 +1596,31 @@ impl<'a> MoveEngine<'a> {
             PathBuf::from(&step.entry.to),
         );
         let part = part_of(&dst);
-        let Some(src_meta) = self.meta(&src)? else {
-            return Err(Fail::Stop(format!(
-                "The original {} is missing",
-                name_of(&src)
-            )));
+        let src_meta = self.original_meta(&src)?;
+        let backup = |engine: &Self| {
+            engine
+                .undo_trash(destination, &step.entry.batch_id, TakeBack::Rollback)
+                .join(name_of(destination))
+                .join(rel)
         };
         if let Some(existing) = self.meta(&dst)? {
             // A crash between the rename into place and the journal leaves a verified file.
-            if !existing.is_dir && existing.len == src_meta.len {
+            if !existing.is_dir && !existing.is_link && existing.len == src_meta.len {
                 let (a, _) = self.hash_file(&src, rel, progress)?;
                 let (b, _) = self.hash_file(&dst, rel, progress)?;
                 if a == b {
                     return self.mark_copied(step, &dst);
                 }
             }
-            // Anything in the hidden staging folder of this batch is a copy this batch made: one
-            // that no longer matches its original (it changed) is made again.
-            if existing.is_dir {
+            // The original may have changed while the move was interrupted. Preserve the
+            // earlier version before starting over, even if it has exactly the same size.
+            if existing.is_dir || existing.is_link {
                 return Err(Fail::Stop(format!(
                     "{} exists already and is different; nothing was replaced",
                     name_of(&dst)
                 )));
             }
-            self.remove(&dst)
+            self.keep_copy(&dst, &backup(self))
                 .map_err(|e| Fail::Stop(reason_of(&e, &dst, true)))?;
         }
         if let Some(parent) = dst.parent() {
@@ -1622,12 +1634,17 @@ impl<'a> MoveEngine<'a> {
             .map_err(|e| Fail::Stop(reason_of(&e, &src, false)))?;
         let mut hasher = Sha256::new();
         // A leftover part of ours from an earlier run is carried on when it holds the original's
-        // first bytes; otherwise it is removed and the file copied from the start.
+        // first bytes. Otherwise keep it out of staging and copy from the start.
         let mut kept = 0;
         let mut writer = None;
         if let Some(existing) = self.meta(&part)? {
-            if !existing.is_dir
-                && existing.len <= src_meta.len
+            if existing.is_link || existing.is_dir {
+                return Err(Fail::Stop(format!(
+                    "{} is not a regular file",
+                    part.display()
+                )));
+            }
+            if existing.len <= src_meta.len
                 && self.part_matches(
                     &part,
                     existing.len,
@@ -1649,8 +1666,7 @@ impl<'a> MoveEngine<'a> {
                 }
             }
             if writer.is_none() {
-                self.fs
-                    .remove_file(&part)
+                self.keep_copy(&part, &part_of(&backup(self)))
                     .map_err(|e| Fail::Stop(reason_of(&e, &part, true)))?;
                 reader = self
                     .fs
@@ -1708,8 +1724,12 @@ impl<'a> MoveEngine<'a> {
         }
         // The original must not have changed while it was copied.
         let after = self.meta(&src)?;
-        if after.map(|m| (m.len, m.modified_ms)) != Some((src_meta.len, src_meta.modified_ms)) {
-            let _ = self.fs.remove_file(&part);
+        if after
+            .filter(|m| !m.is_link && !m.is_dir)
+            .map(|m| (m.len, m.modified_ms))
+            != Some((src_meta.len, src_meta.modified_ms))
+        {
+            // Already flushed and verified: the part could now be the only surviving copy.
             return Err(Fail::Stop(format!(
                 "{} changed while it was being copied",
                 name_of(&src)
@@ -1926,12 +1946,19 @@ impl<'a> MoveEngine<'a> {
     /// Whether a copy that was done earlier still matches its original (a resume re-checks).
     fn still_matches(&mut self, step: &Step, stage: &Path, dest: &Path) -> Result<bool, Fail> {
         let src = PathBuf::from(&step.entry.from);
+        let a = self.original_meta(&src)?;
         let Some(copy) = self.copy_location(step, stage, dest) else {
             return Ok(false);
         };
-        let (Some(a), Some(b)) = (self.meta(&src)?, self.meta(&copy)?) else {
+        let Some(b) = self.meta(&copy)? else {
             return Ok(false);
         };
+        if b.is_dir || b.is_link {
+            return Err(Fail::Stop(format!(
+                "The copy of {} is no longer a regular file",
+                name_of(&src)
+            )));
+        }
         if a.len != b.len {
             return Ok(false);
         }
@@ -1969,11 +1996,154 @@ impl<'a> MoveEngine<'a> {
         (!found.is_dir && (same(recorded) || same(original))).then_some(moved)
     }
 
-    fn discard_copy(&self, step: &Step, stage: &Path, dest: &Path) {
-        if let Some(path) = self.copy_location(step, stage, dest) {
-            let _ = self.fs.remove_file(&path);
+    fn original_meta(&self, src: &Path) -> Result<cv_rename::exec::Meta, Fail> {
+        self.meta(src)?
+            .filter(|m| !m.is_dir && !m.is_link)
+            .ok_or_else(|| {
+                Fail::Stop(format!(
+                    "The original {} is missing or no longer a regular file",
+                    name_of(src)
+                ))
+            })
+    }
+
+    /// A stopped move can outlive its folder tree. A linked directory can redirect an
+    /// append, trash operation or rollback into an unrelated title. Check every path the
+    /// journal will use, including the temporary filename, before doing any work.
+    fn validate_recovery_paths(&self, rows: &ItemRows) -> Result<(), String> {
+        let commit = rows.commit.as_ref().ok_or("The move has no folder step")?;
+        let from = Path::new(&commit.entry.from);
+        let to = Path::new(&commit.entry.to);
+        let stage = stage_dir(to, &commit.entry.batch_id, rows.item.as_deref());
+        let recovery_root = |path: &Path| {
+            // Standalone callers may omit roots. An explicitly supplied list, even
+            // an empty one, must still cover every location in the journal.
+            if self.roots.is_none() {
+                return Ok(path.to_path_buf());
+            }
+            self.root_of(path).filter(|root| root != path).ok_or_else(|| {
+                format!(
+                    "{} must be inside a configured library folder. Restore the original library folder before continuing.",
+                    path.display()
+                )
+            })
+        };
+        let mut checked = BTreeSet::new();
+        let mut check = |base: &Path, path: &Path| -> Result<(), String> {
+            let mut current = base.to_path_buf();
+            let relative = path
+                .strip_prefix(base)
+                .map_err(|_| format!("{} is outside the move folder", path.display()))?;
+            if relative
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+            {
+                return Err(format!("{} is outside the move folder", path.display()));
+            }
+            let paths = std::iter::once(base.to_owned()).chain(relative.iter().map(|component| {
+                current.push(component);
+                current.clone()
+            }));
+            for place in paths {
+                if !checked.insert(place.clone()) {
+                    continue;
+                }
+                let meta = self
+                    .fs
+                    .meta(&place)
+                    .map_err(|e| reason_of(&e, &place, false))?;
+                if meta.is_some_and(|m| m.is_link) {
+                    return Err(format!(
+                        "{} is a link. Restore the original folder or file before continuing.",
+                        place.display()
+                    ));
+                }
+            }
+            Ok(())
+        };
+        // Metadata follows links in every component except the last. Start at each
+        // configured root so we check the entire route to the title and its sibling
+        // staging folder without rejecting system links above the root (e.g. /tmp).
+        for folder in [from, to] {
+            check(&recovery_root(folder)?, folder)?;
         }
-        let _ = self.fs.remove_file(&part_of(Path::new(&step.entry.to)));
+        for step in &rows.copies {
+            let src = Path::new(&step.entry.from);
+            let staged = Path::new(&step.entry.to);
+            let rel = src
+                .strip_prefix(from)
+                .map_err(|_| format!("{} is outside the original folder", src.display()))?;
+            if rel.as_os_str().is_empty()
+                || rel
+                    .components()
+                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                || stage.join(rel) != staged
+            {
+                return Err(format!(
+                    "The move record for {} no longer matches the staging folder",
+                    src.display()
+                ));
+            }
+            check(from, src)?;
+            check(&stage, staged)?;
+            check(&stage, &part_of(staged))?;
+            check(to, &to.join(rel))?;
+        }
+        for step in &rows.trashes {
+            let target = Path::new(&step.entry.to);
+            check(&recovery_root(target)?, target)?;
+        }
+        Ok(())
+    }
+
+    /// The commit records a folder rename, not a guarantee that every file is still
+    /// there. Check the whole title before either cleanup path can touch an original.
+    fn check_placed_files(
+        &mut self,
+        rows: &ItemRows,
+        from: &Path,
+        to: &Path,
+        progress: ProgressFn<'_>,
+    ) -> Result<(), Fail> {
+        for step in &rows.copies {
+            let src = Path::new(&step.entry.from);
+            let rel = src
+                .strip_prefix(from)
+                .map_err(|_| Fail::Stop("The original is outside the title folder".to_owned()))?;
+            let dst = to.join(rel);
+            let stop = || {
+                Fail::Stop(format!(
+                    "The new copy of {} is missing or different. Check both folders before resuming.",
+                    rel.display()
+                ))
+            };
+            // A directory may have been replaced by a link during the interruption.
+            for path in dst.ancestors().take_while(|p| p.starts_with(to)) {
+                if self.meta(path)?.is_none_or(|m| m.is_link) {
+                    return Err(stop());
+                }
+            }
+            let copy = self.meta(&dst)?.ok_or_else(stop)?;
+            if !step.done() || copy.is_dir || step.size.is_some_and(|n| n != copy.len) {
+                return Err(stop());
+            }
+            if !rows.trash_of(&step.entry.from).is_some_and(Step::open) {
+                continue;
+            }
+            // A crash can fall between a successful trash rename and its journal write.
+            if let Some(original) = self.meta(src)? {
+                if original.is_link || original.is_dir || original.len != copy.len {
+                    return Err(stop());
+                }
+                let file = text(rel);
+                let expected = self.hash_file(src, &file, progress)?;
+                let actual = self.hash_file(&dst, &file, progress)?;
+                if expected != actual || actual.1 != copy.len {
+                    return Err(stop());
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The staging folder becomes the destination and the library follows, in one step each.
@@ -1988,14 +2158,12 @@ impl<'a> MoveEngine<'a> {
         // given (within the 2 s some file systems round times to).
         for step in &rows.copies {
             let src = PathBuf::from(&step.entry.from);
-            let now = self.meta(&src)?;
-            let retimed = match (now.map(|m| m.modified_ms), step.modified) {
-                (Some(now), Some(copied)) => (now - copied).abs() > 2_000,
-                _ => false,
-            };
-            if now.map(|m| m.len) != step.size || retimed {
-                // The copy is ours and out of date: it goes, so a resume copies it again.
-                self.discard_copy(step, stage, to);
+            let now = self.original_meta(&src)?;
+            let retimed = step
+                .modified
+                .is_some_and(|copied| now.modified_ms.abs_diff(copied) > 2_000);
+            if Some(now.len) != step.size || retimed {
+                // Keep the staged bytes until a resume can read the replacement.
                 self.journal.complete(
                     &step.entry,
                     &Completion::Failed(format!("{STOPPED_PREFIX}the original changed")),
@@ -2298,11 +2466,17 @@ impl<'a> MoveEngine<'a> {
     }
 
     fn root_of(&self, path: &Path) -> Option<PathBuf> {
-        self.roots
-            .iter()
-            .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.components().count())
-            .cloned()
+        let roots = self.roots.as_ref()?;
+        // Use the nearest matching ancestor with the journal's casing and without
+        // a trailing separator, which could make metadata follow a linked root.
+        path.ancestors()
+            .find(|dir| {
+                roots.iter().any(|root| {
+                    *dir == root
+                        || (!cv_fs::paths::CASE_SENSITIVE && cv_fs::paths::same_path(dir, root))
+                })
+            })
+            .map(Path::to_path_buf)
     }
 
     // ---- control and progress ----------------------------------------------------------------
@@ -2527,6 +2701,11 @@ impl MoveEngine<'_> {
         );
         let stage = stage_dir(&to, &commit.entry.batch_id, item.item.as_deref());
 
+        if let Err(why) = self.validate_recovery_paths(item) {
+            report.status = TakeBackStatus::Failed(why);
+            return Ok(report);
+        }
+
         // A title that is in its new place goes back like an undo, whatever asked: every file
         // is checked first, and the copies are never removed for good.
         let mode = if commit.done() { TakeBack::Undo } else { mode };
@@ -2574,6 +2753,23 @@ impl MoveEngine<'_> {
             {
                 self.journal.complete(&step.entry, &Completion::Undone)?;
                 report.restored += 1;
+            }
+            // A system bin exposes only presence until it restores the files.
+            // Check their bytes before repointing the library or disposing of
+            // any destination copy, even when the current policy erases files.
+            for (_, restored) in &binned {
+                let matches = item.copy_of(&restored.original).is_some_and(|step| {
+                    self.copy_location(step, &stage, &to)
+                        .is_some_and(|copy| self.original_is_whole(step, &copy))
+                });
+                if !matches {
+                    report.status = TakeBackStatus::Failed(format!(
+                        "The restored file {} could not be verified against its copy in {}. Both versions were kept. Check both folders before trying again.",
+                        restored.original,
+                        to.display()
+                    ));
+                    return Ok(report);
+                }
             }
         }
         for step in item.trashes.iter().rev() {
@@ -2627,7 +2823,48 @@ impl MoveEngine<'_> {
         let mut to_bin: Vec<(Step, PathBuf)> = Vec::new();
         for step in item.copies.iter().rev() {
             let place = self.copy_location(step, &stage, &to);
-            let _ = self.remove(&part_of(Path::new(&step.entry.to)));
+            let part = part_of(Path::new(&step.entry.to));
+            if let Ok(Some(meta)) = self.fs.meta(&part) {
+                // A flushed part may be the only copy left after a crash just before rename.
+                let original = self.fs.meta(Path::new(&step.entry.from)).ok().flatten();
+                let safe_to_drop = original.is_some_and(|m| {
+                    if m.is_link || m.is_dir || meta.is_link || meta.is_dir {
+                        return false;
+                    }
+                    if m.len <= meta.len {
+                        return self.original_is_whole(step, &part);
+                    }
+                    // A longer replacement is not proof the staged bytes still exist.
+                    let source = Path::new(&step.entry.from);
+                    let Ok(mut reader) = self.fs.open_read(source) else {
+                        return false;
+                    };
+                    self.part_matches(
+                        &part,
+                        meta.len,
+                        source,
+                        &mut reader,
+                        &mut Sha256::new(),
+                        &step.entry.to,
+                        &mut |_| {},
+                    )
+                    .unwrap_or(false)
+                });
+                if safe_to_drop {
+                    let _ = self.remove(&part);
+                } else {
+                    let target = undo_trash.join(name_of(&to)).join(relative(&stage, &part));
+                    match self.keep_copy(&part, &target) {
+                        Ok(path) => report.notes.push(format!(
+                            "The incomplete copy was kept in {}",
+                            path.display()
+                        )),
+                        Err(error) => report
+                            .notes
+                            .push(format!("{} was left in place: {error}", part.display())),
+                    }
+                }
+            }
             if let Some(path) = place {
                 let keep = mode == TakeBack::Undo || !self.original_is_whole(step, &path);
                 if keep
@@ -2645,17 +2882,13 @@ impl MoveEngine<'_> {
                     // Under the title's own folder, and never onto anything already in the
                     // trash folder: two titles of a batch can hold files of the same name, and
                     // a kept copy may be the only one.
-                    let target = self.unused_in_trash(&undo_trash.join(name_of(&to)).join(&rel));
-                    let moved = target
-                        .parent()
-                        .map_or(Ok(()), |parent| self.fs.create_dir_all(parent))
-                        .and_then(|()| self.rename(&path, &target));
-                    match moved {
-                        Ok(()) => {
+                    let target = undo_trash.join(name_of(&to)).join(&rel);
+                    match self.keep_copy(&path, &target) {
+                        Ok(target) => {
                             report.discarded += 1;
                             if mode == TakeBack::Rollback {
                                 report.notes.push(format!(
-                                    "{rel}: its original is not in the old folder, so the copy \
+                                    "{rel}: its original could not be verified, so the copy \
                                      was kept in {}",
                                     target.display()
                                 ));
@@ -2690,13 +2923,9 @@ impl MoveEngine<'_> {
                 } else {
                     // The bin refused it: the trash folder of the destination, as without one.
                     let rel = relative(&stage, Path::new(&step.entry.to));
-                    let target = self.unused_in_trash(&undo_trash.join(name_of(&to)).join(&rel));
-                    let moved = target
-                        .parent()
-                        .map_or(Ok(()), |parent| self.fs.create_dir_all(parent))
-                        .and_then(|()| self.rename(path, &target));
-                    match moved {
-                        Ok(()) => report.discarded += 1,
+                    let target = undo_trash.join(name_of(&to)).join(&rel);
+                    match self.keep_copy(path, &target) {
+                        Ok(_) => report.discarded += 1,
                         Err(e) => report.notes.push(format!(
                             "{} stays in the new place: {}",
                             name_of(path),
@@ -2811,14 +3040,22 @@ impl MoveEngine<'_> {
         Ok(report)
     }
 
-    /// Whether the original of a copy is still in the old place, whole (the copy's size).
+    /// A same-sized replacement is not proof that the original survived. On any read
+    /// error keep the copy rather than treating it as redundant.
     fn original_is_whole(&self, step: &Step, copy: &Path) -> bool {
-        let original = self.fs.meta(Path::new(&step.entry.from)).ok().flatten();
-        let copy = self.fs.meta(copy).ok().flatten();
-        match (original, copy) {
-            (Some(o), Some(c)) => !o.is_dir && o.len == c.len,
-            _ => false,
-        }
+        self.files_match(Path::new(&step.entry.from), copy)
+    }
+
+    fn files_match(&self, original: &Path, copy: &Path) -> bool {
+        let (Ok(Some(a)), Ok(Some(b))) = (self.fs.meta(original), self.fs.meta(copy)) else {
+            return false;
+        };
+        !a.is_dir
+            && !b.is_dir
+            && !a.is_link
+            && !b.is_link
+            && a.len == b.len
+            && self.fs.same_content(original, copy).unwrap_or(false)
     }
 
     /// The folder copies go to when they are taken back: the trash folder of the destination's
@@ -2837,22 +3074,30 @@ impl MoveEngine<'_> {
 
     /// `path`, or `name (2).ext`, `name (3).ext`... when something is there already. A rename
     /// on Windows replaces a file, so a place in the trash folder is always checked first.
-    fn unused_in_trash(&self, path: &Path) -> PathBuf {
-        if self.fs.meta(path).ok().flatten().is_none() {
-            return path.to_path_buf();
+    fn keep_copy(&self, from: &Path, path: &Path) -> io::Result<PathBuf> {
+        if let Some(parent) = path.parent() {
+            if let Some(root) = self.root_of(parent) {
+                for dir in parent.ancestors().take_while(|dir| dir.starts_with(&root)) {
+                    if self.fs.meta(dir)?.is_some_and(|meta| meta.is_link) {
+                        return Err(io::Error::other(format!("{} is a link", dir.display())));
+                    }
+                }
+            }
+            self.fs.create_dir_all(parent)?;
         }
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let ext = path
             .extension()
             .map(|e| format!(".{}", e.to_string_lossy()))
             .unwrap_or_default();
-        (2_u32..)
-            .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
-            .find(|candidate| self.fs.meta(candidate).ok().flatten().is_none())
-            .unwrap_or_else(|| path.to_path_buf())
+        let mut target = path.to_owned();
+        let mut n = 1_u64;
+        while self.fs.meta(&target)?.is_some() {
+            n += 1;
+            target = path.with_file_name(format!("{stem} ({n}){ext}"));
+        }
+        self.rename(from, &target)?;
+        Ok(target)
     }
 
     fn remove_created_parents(&self, path: &Path, count: Option<u32>) {
@@ -2929,7 +3174,24 @@ impl MoveEngine<'_> {
                     problems.push((step.entry.from.clone(), ONLY_COPY.to_owned()));
                 }
             }
-            if self.copy_location(step, stage, dest).is_some() {
+            if let Some(copy) = self.copy_location(step, stage, dest) {
+                let original = match item.trash_of(&step.entry.from).filter(|s| s.done()) {
+                    // We can compare a drive trash file in place. A system bin
+                    // requires a second check immediately after restoration.
+                    Some(trash) if binned.iter().any(|(seq, _)| *seq == trash.entry.seq) => {
+                        continue;
+                    }
+                    Some(trash) => &trash.entry.to,
+                    None => &step.entry.from,
+                };
+                if !problems.iter().any(|(path, _)| path == original)
+                    && !self.files_match(Path::new(original), &copy)
+                {
+                    problems.push((
+                        original.clone(),
+                        format!("The original could not be verified against {}. Check both files before trying again.", copy.display()),
+                    ));
+                }
                 continue;
             }
             // Not found as the copy this batch made: either gone, or changed since.

@@ -74,6 +74,16 @@ fn progress_to_stderr(progress: &Progress) {
 /// everything worked, `1` when a step or a title failed, `2` when the command could not run.
 pub async fn execute(cli: Cli, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match cli.command {
+        Command::Backup(command) => match crate::backups::run(env.location().root(), command) {
+            Ok(result) => {
+                let _ = writeln!(out, "{result:#}");
+                0
+            }
+            Err(error) => {
+                let _ = writeln!(err, "{error}");
+                2
+            }
+        },
         Command::Providers(args) => {
             let service = build_service(Arc::clone(&env.secrets), None);
             let providers = credential_summaries(&service);
@@ -160,15 +170,14 @@ pub async fn run_batch(request: &BatchRequest, quiet: bool, env: &Env) -> BatchR
 /// Opens the library in this process and runs the batch.
 async fn run_here(request: &BatchRequest, quiet: bool, env: &Env) -> BatchReport {
     // Refuse a library of an earlier version before taking the owner file, so a refused run
-    // leaves the data folder exactly as it found it. A data folder that is not a folder is left
-    // to the boot below, which has the sentence for it.
+    // leaves the data folder exactly as it found it.
     if env.location().root().is_dir()
         && let Err(error) = cv_app::fresh_start::refuse_pending(env.location())
     {
         return BatchReport::failed_to_start(request, error.to_string());
     }
     let _owner = match cv_app::owner::acquire(env.location().root(), "cli") {
-        Ok(Some(guard)) => Some(guard),
+        Ok(Some(guard)) => guard,
         Ok(None) => {
             let current = cv_app::owner::read_owner(env.location().root());
             let why = current.map_or_else(
@@ -181,9 +190,12 @@ async fn run_here(request: &BatchRequest, quiet: bool, env: &Env) -> BatchReport
             );
         }
         Err(error) => {
-            // The boot below reports an unusable data folder in its own words.
-            tracing::warn!(%error, "the owner file could not be taken; trying to open the library");
-            None
+            return BatchReport::failed_to_start(
+                request,
+                format!(
+                    "CineVault could not lock the data folder. {error}. If another copy is open, close it and retry. Otherwise check the folder permissions."
+                ),
+            );
         }
     };
     let options = (env.make_options)(env.location.clone());

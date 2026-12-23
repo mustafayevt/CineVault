@@ -1,6 +1,8 @@
 /** English strings of the common area. Merged with the other areas in `../../catalog.ts`. */
 export const common = {
   // Common words
+  "browser.updated": "CineVault was updated. Reload when you have saved your edits.",
+  "browser.reload": "Reload",
   "common.close": "Close",
   "common.dismiss": "Dismiss",
   "common.undo": "Undo",

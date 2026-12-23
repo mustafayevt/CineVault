@@ -219,3 +219,38 @@ fn a_folder_that_cannot_be_listed_has_no_count() {
     let gone = lib.root.join("gone");
     assert_eq!(count_titles(&gone, &WalkOptions::with_defaults()), None);
 }
+
+#[test]
+fn a_folder_scan_does_not_decode_unrelated_file_lists_fingerprints_or_availability() {
+    let lib = three_movies();
+    let alien = movie(&lib, "Alien").id.unwrap();
+    let heat = movie(&lib, "Heat").id.unwrap();
+    // Deliberately malformed data in the other folder makes an accidental broad read fail.
+    lib.db
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE media_file SET kind = 'invalid_type' WHERE item_id = ?1",
+                [alien.0],
+            )?;
+            tx.execute(
+                "UPDATE fingerprint SET file_id = CAST(x'80' AS TEXT) WHERE path LIKE '%Alien%'",
+                [],
+            )?;
+            tx.execute(
+                "UPDATE item SET availability_reason = CAST(x'80' AS TEXT) WHERE id = ?1",
+                [alien.0],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let report = rescan_folder(
+        &lib.db,
+        &lib.source,
+        &folder(&lib, "Heat (1995)"),
+        &lib.options(),
+    )
+    .expect("only Heat is read");
+    assert_eq!(report.scanned_items, vec![heat]);
+    assert_eq!(report.availability.report.checked, 1);
+    assert!(report.is_unchanged());
+}

@@ -56,7 +56,7 @@ pub fn latest_body(kind: FeedKind, page: u32) -> serde_json::Value {
 
 #[derive(Debug, Deserialize)]
 struct Answer {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::valid_rows")]
     hits: Vec<Hit>,
 }
 

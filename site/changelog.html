@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CineVault changelog</title>
-<meta name="description" content="What changed in each version of CineVault, from 1.7.0 on, in plain words.">
+<meta name="description" content="What changed in each version of CineVault, from 2.0.0 on, in plain words.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f2f1ee" media="(prefers-color-scheme: light)">
@@ -16,7 +16,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="CineVault">
 <meta property="og:title" content="CineVault changelog">
-<meta property="og:description" content="What changed in each version of CineVault, from 1.7.0 on, in plain words.">
+<meta property="og:description" content="What changed in each version of CineVault, from 2.0.0 on, in plain words.">
 <meta property="og:url" content="https://mustafayevt.github.io/CineVault/changelog.html">
 <meta property="og:image" content="https://mustafayevt.github.io/CineVault/img/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -52,6 +52,60 @@
       <h1>What's new in CineVault</h1>
       <p class="section-lede">What changed in each version, newest first.</p>
     </header>
+    <article class="log-entry" id="v2.0.0">
+      <div class="log-meta"><h2>2.0.0</h2><time datetime="2026-12-23">23 December 2026</time></div>
+      <div class="log-body">
+<h3>Added</h3>
+<ul>
+<li>Open Missing titles in the sidebar or with Ctrl+K to compare missing films and episodes across your library. Upcoming lists future releases by date. Select a gap to start a search or review a Wishlist draft. Older film collections need a metadata refresh to pick up future release dates.</li>
+<li>Premiere pairs a charcoal background with gold highlights. Settings › Appearance also offers Harbor, Grove, Iris and the original Classic palette. All five support light and dark mode. You can also reduce motion directly from Appearance.</li>
+<li>Choose English, Azerbaijani, French, German, Italian, Brazilian Portuguese, Spanish or Turkish, or follow the system language. Set regional formats, metadata language and subtitle preferences separately.</li>
+<li>Open the command palette with Ctrl+K or Command+K to jump to a workspace, a pinned library view or a settings page.</li>
+<li>Library health checks your movies or shows for missing files, artwork, metadata and subtitles. Choose a group to open the affected titles.</li>
+<li>On desktop, connect your own OpenSubtitles.com account and API key to find subtitles from a movie or episode. Review existing tracks and the proposed filename before saving an SRT alongside the video. Existing files stay untouched.</li>
+<li>Save release profiles for Torrents, see why each result ranks where it does and exclude groups you want to skip. Open a show release badge to see which episodes it adds, which overlap and which are still missing.</li>
+<li>Settings › Backups lets you schedule copies, check a backup against your media and restore the library or portable preferences on restart. The command line can also export a password-protected copy. Backups do not include your videos.</li>
+<li>Save a library search with its filters, poster size, table columns and sort order. Pin it to the sidebar to see matching titles as the library changes.</li>
+<li>Advanced filters let you combine conditions, add alternatives and exclude matches. For example, find movies from either of two years with French subtitles and exclude an archive drive.</li>
+<li>Open an episode to see its file details and NFO preview, compare provider values and edit individual fields. You can also change titles and plots for several episodes in a season together. Undo restores the previous values and field locks.</li>
+<li>The FileSize button in Settings › Naming inserts a video's size into movie folders, movie filenames and episode filenames. Choose decimal or binary units and up to three decimal places, or let CineVault switch between MB and GB. Existing templates keep their formatting.</li>
+<li>German title searches can try alternate spellings for umlauts and ß. Candidate details explain when a spelling variant helped find a match.</li>
+<li>The browser player plays the parts of a split movie in sequence and lets you choose a part.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>The redesigned sidebar groups library tools, pinned views and drive capacity. Library posters show ratings and quality at a glance. Movie and TV pages keep the fading backdrop, ratings, tags and cast. Icons identify the video, audio, subtitle and file summaries. Expand the technical card for the full stream list.</li>
+<li>Return from a title to the same place in the library. Toolbars, loading indicators and retry controls now follow the same layout across workspaces. Small screens have a shorter search field, larger touch targets and a compact Settings index.</li>
+<li>Torrents keeps partial results and shows which sources failed. Retry a failed source separately and see when it last answered on this device.</li>
+<li>Quick search does less work when checking a large library for misspelled titles.</li>
+<li>Selecting all matching titles now fetches their IDs and file sizes without downloading every page of details.</li>
+<li>Tool downloads use the system certificate store. Setup skips downloading an indexer you already have.</li>
+<li>Scan again limits file checks and video detail jobs to the requested title, including movies that share a folder.</li>
+<li>The desktop app and command line stop with an explanation if they cannot lock the library.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>If titles change places while the library is loading, Retry refreshes the list before a selection can act on the wrong title.</li>
+<li>Remapping a drive keeps protection for NFO files edited by another program. Interrupted moves check for redirected folders before resuming or rolling back. Undo also checks the original trash folder before restoring files.</li>
+<li>Restoring portable settings includes interface language, regional formats and subtitle preferences.</li>
+<li>Wishlist waits for an episode list before treating a partially scanned season as complete.</li>
+<li>Opening a Settings link now keeps the requested section visible as content loads. Choosing a section moves keyboard focus there. Use the arrow keys to move between actions on a title or selection toolbar.</li>
+<li>The comparison before a metadata change wraps file and folder warnings on small screens. Episode searches in Torrents show the selected season and episode separately from missing episodes.</li>
+<li>Torrents recognizes episodes already in a show, including videos whose technical details are still loading.</li>
+<li>If a backup drive goes offline, Settings still lets you cancel a restore or choose another destination. On Linux, new backups and automatic pre-upgrade copies are private to your account. Restoring a library clears stale prompts to resume old file operations.</li>
+<li>Roll back and Undo keep both versions when a restored original differs from its verified copy. An interrupted move also keeps staged data if a longer file has replaced the original.</li>
+<li>Release profiles recognize excluded groups in square brackets. Editing a Wishlist entry preserves precise size limits, including small values that used to round to zero.</li>
+<li>Torrents merges duplicate results while preserving usable links. Late responses from an old search no longer replace the current results. Wishlist keeps its criteria and matches through interrupted checks.</li>
+<li>CineVault checks magnet links and torrent files before handoff and guards against double sends. The browser reports when it requests a handoff and offers to copy the link if the client did not open.</li>
+<li>After reading or writing an NFO, CineVault detects if another program changes or deletes it. It leaves the file alone and reports a conflict, including when several episodes share one NFO. This protection follows files through moves, renames and partial undo.</li>
+<li>Resuming an interrupted move preserves the remaining copy, checks the destination before cleaning up originals and respects your trash settings.</li>
+<li>All problems includes titles beyond the first page and counts each title once. Selection actions wait for the selected titles to load.</li>
+<li>Settings saves a naming change even when you immediately leave the page. Edit details prevents changes while a save is in progress.</li>
+<li>Episode details offer a retry after a failed load. Scrape reports fields it skipped because they were protected.</li>
+<li>Browser tabs receive their own live updates and reconnect to job progress after a server restart. Missing scripts return a missing-file response. On Windows, the server keeps answering health checks while the library opens and switches to normal requests on the same port.</li>
+</ul>
+      </div>
+    </article>
     <article class="log-entry" id="v1.7.0">
       <div class="log-meta"><h2>1.7.0</h2><time datetime="2026-11-12">12 November 2026</time></div>
       <div class="log-body">

@@ -108,6 +108,22 @@ afterEach(() => {
 });
 
 describe("the Movie page header", () => {
+  it("keeps the artwork and its fade behind the title, tagline and source ratings", async () => {
+    renderMovie();
+    const movie = syntheticMovieDetail();
+    const header = (await screen.findByTestId("title-poster")).closest("header");
+    const band = header?.querySelector<HTMLElement>(".cv-title-backdrop");
+    expect(band?.style.getPropertyValue("--backdrop-h")).toBe("400px");
+    expect(
+      band?.querySelector(".cv-title-backdrop-sharp > :first-child + .cv-title-backdrop-fade"),
+    ).toBeInTheDocument();
+    expect(header).toHaveTextContent(movie.title);
+    expect(header).toHaveTextContent(movie.tagline);
+    expect(header?.querySelectorAll("li[data-source]")).toHaveLength(
+      movie.ratings.filter((rating) => rating.value !== null).length,
+    );
+  });
+
   it("lists Play, Scrape, Rename, Move, Open folder and Change artwork in order, with a menu after them", async () => {
     renderMovie();
     const bar = await screen.findByRole("toolbar", { name: "Title actions" });
@@ -204,10 +220,11 @@ describe("the Movie page on a narrow pane", () => {
     expect(follows(technical as Node, cast as Node)).toBe(true);
   });
 
-  it("lets the header actions wrap so Play stays first on a phone", async () => {
+  it("lets the header actions wrap at any width and keeps Play first", async () => {
     renderMovie();
     const toolbar = await screen.findByRole("toolbar", { name: /actions/i });
-    expect(toolbar.className).toContain("@max-[860px]/pane:flex-wrap");
+    expect(toolbar).toHaveClass("flex-wrap");
+    expect(within(toolbar).getAllByRole("button").at(-1)).toHaveAccessibleName(/more/i);
     expect(toolbar.querySelector("button")).toHaveAttribute("data-action", "play");
   });
 });
@@ -328,6 +345,18 @@ describe("the Movie page body", () => {
     const director = document.querySelector("[data-fact=director]");
     expect(director).toHaveTextContent("Denis Villeneuve");
     expect(document.querySelector("[data-fact=released]")).toHaveTextContent("Mar 1, 2024");
+    expect(
+      [...document.querySelectorAll("[data-fact]")].map((fact) => fact.getAttribute("data-fact")),
+    ).toEqual([
+      "director",
+      "released",
+      "writers",
+      "language",
+      "studio",
+      "country",
+      "collection",
+      "ids",
+    ]);
     const toggle = screen.getByRole("button", { name: /^All \d+$/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await user.click(toggle);
@@ -362,6 +391,9 @@ describe("the Technical section", () => {
   it("summarises video, audio, subtitles, file and NFO state", async () => {
     renderMovie();
     await screen.findByText("Technical");
+    for (const label of ["Video", "Audio", "Subtitles", "File", "NFO"]) {
+      expect(screen.getByRole("img", { name: label })).toBeVisible();
+    }
     expect(document.querySelector("[data-spec=video]")).toHaveTextContent("2160p");
     expect(document.querySelector("[data-spec=video]")).toHaveTextContent(
       "Dolby Vision Profile 8.1 · HDR10",

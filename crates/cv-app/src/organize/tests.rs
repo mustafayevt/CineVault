@@ -2219,3 +2219,29 @@ fn undoing_a_rename_drops_the_copies_it_made_from_the_title() {
     );
     assert!(listed("Heat (1995)-poster.jpg"));
 }
+
+#[test]
+fn naming_examples_show_custom_file_size_units_and_the_legacy_default() {
+    let lib = Lib::new();
+    let mut request = lib.request(Scope::Everything);
+    request.profile.movie.folder_pattern = "${title} [${filesize}]".to_owned();
+    request.profile.movie.file_pattern =
+        "${title} [${movie.videoFilesize;filesize(GiB,1)}]".to_owned();
+    request.profile.tv.file_pattern =
+        "${showTitle} S${seasonNr2}E${episodeNr2} [${episode.videoFilesize;filesize(auto,0)}]"
+            .to_owned();
+    let preview = lib.service.preview(&request).unwrap();
+    let movie = preview
+        .examples
+        .iter()
+        .find(|e| e.kind == ExampleKind::Colon)
+        .unwrap();
+    assert!(movie.folder.ends_with("[21.47 GB]"), "{movie:?}");
+    assert!(movie.file.ends_with("[20.0 GiB]"), "{movie:?}");
+    let episode = preview
+        .examples
+        .iter()
+        .find(|e| e.kind == ExampleKind::Episode)
+        .unwrap();
+    assert!(episode.file.ends_with("[805 MB]"), "{episode:?}");
+}

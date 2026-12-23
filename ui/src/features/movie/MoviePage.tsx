@@ -17,6 +17,7 @@ import { metaLine } from "../detail/detailFormat";
 import { useDetailWithPortraits } from "../detail/useCastPortraits";
 import { runNfoAction, selectionScope } from "../nfo/nfoActions";
 import { notify } from "../notifications/notificationStore";
+import { SubtitleLink } from "../subtitles/SubtitlePage";
 import { showToast } from "../toasts/toastStore";
 import { FilesNotice } from "../title/FilesNotice";
 import { RatingStrip } from "../title/RatingStrip";
@@ -141,7 +142,7 @@ function MovieView({ detail }: { detail: MovieDetail }) {
           apart) with the Technical card at the right spanning both rows; the second row takes the
           card's extra height, so the cast follows the facts directly. */}
       <div className="relative grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] grid-rows-[auto_1fr] gap-x-7 px-(--inset) pt-1.5 @max-[860px]/pane:flex @max-[860px]/pane:flex-col @max-[860px]/pane:gap-6">
-        <div className="col-start-1 row-start-1 flex min-w-0 flex-col gap-6">
+        <div className="col-start-1 row-start-1 flex min-w-0 flex-col gap-3">
           {filesState === null ? null : (
             <FilesNotice
               state={filesState}
@@ -165,6 +166,7 @@ function MovieView({ detail }: { detail: MovieDetail }) {
             detailsId={detailsId}
             onToggleDetails={() => setDetailsOpen((value) => !value)}
             onShowNfo={() => setNfoOpen((value) => !value)}
+            subtitleAction={filesState === null && <SubtitleLink id={detail.id} />}
             read={read}
             renamed={renamed.data ?? null}
             onUndoRename={undoRename}
@@ -179,6 +181,7 @@ function MovieView({ detail }: { detail: MovieDetail }) {
           />
           <NfoPanel
             id={nfoId}
+            itemId={detail.id}
             open={nfoOpen}
             nfo={nfo.data}
             error={nfo.error}
@@ -186,7 +189,7 @@ function MovieView({ detail }: { detail: MovieDetail }) {
             onRewrite={() => void runNfoAction("rewrite", selectionScope([detail.id]))}
           />
         </div>
-        <div className="col-start-1 row-start-2 mt-6 flex min-w-0 flex-col gap-6 self-start empty:hidden @max-[860px]/pane:mt-0 @max-[860px]/pane:self-stretch">
+        <div className="col-start-1 row-start-2 mt-4 flex min-w-0 flex-col gap-6 self-start empty:hidden @max-[860px]/pane:mt-0 @max-[860px]/pane:self-stretch">
           <MovieTags tags={detail.tags} />
           <CastSection credits={detail.credits} />
         </div>

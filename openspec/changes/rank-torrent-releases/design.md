@@ -1,0 +1,2 @@
+## Decisions
+Use the standard dialog, fields, selects, buttons and chips. A named profile contains technical preferences and optional hard exclusions. Show a match count and a reason for each criterion. Exact matches come first, followed by partial and unknown results. Normal sorting breaks ties. Profiles apply only after selection and can be cleared in one action. The existing text, resolution, library and show filters continue to narrow results.

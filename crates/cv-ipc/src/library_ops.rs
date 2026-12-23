@@ -88,7 +88,9 @@ impl LibraryOpsState {
             .get_or_init(|| {
                 let db = library.database()?;
                 let observer: Arc<dyn PathObserver> = self.sources.clone();
-                let mut service = RecoveryService::new(db).with_path_observer(observer);
+                let mut service = RecoveryService::new(db)
+                    .with_path_observer(observer)
+                    .with_bin(library.bin());
                 if let Some(state) = library.organize_state() {
                     service = service.with_changed_hook(state.hook());
                 }

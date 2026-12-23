@@ -6,7 +6,7 @@
 //! automatic retry, the CineVault User-Agent and an 8 MiB limit on the answer, and turns every
 //! way a request can go wrong into a [`SourceError`] so the page can say why a source is empty.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -84,7 +84,32 @@ pub struct SearchContext {
     partial: Option<PartialSink>,
 }
 
+/// A source can retain a context in a worker that outlives its request. Closing this
+/// gate waits for any current delivery and releases the session and sink on every exit.
+pub(crate) struct Delivery(Arc<Mutex<Option<PartialSink>>>);
+
+impl Drop for Delivery {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+    }
+}
+
 impl SearchContext {
+    pub(crate) fn scoped(cancel: CancelToken, partial: PartialSink) -> (Self, Delivery) {
+        let delivery = Delivery(Arc::new(Mutex::new(Some(partial))));
+        let gate = Arc::clone(&delivery.0);
+        let context = Self::with_partial(
+            cancel,
+            Arc::new(move |rows| {
+                let sink = gate.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(sink) = sink.as_ref() {
+                    sink(rows);
+                }
+            }),
+        );
+        (context, delivery)
+    }
+
     /// A context that only carries the cancellation token.
     #[must_use]
     pub fn quiet(cancel: CancelToken) -> Self {
@@ -118,6 +143,7 @@ impl SearchContext {
     /// Offers rows found so far. Nothing happens when the search does not want them.
     pub fn partial(&self, rows: Vec<RawRelease>) {
         if let Some(sink) = &self.partial
+            && !self.is_cancelled()
             && !rows.is_empty()
         {
             sink(rows);

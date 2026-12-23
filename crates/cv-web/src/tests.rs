@@ -575,6 +575,113 @@ async fn home_network_only_refuses_public_peers() {
     services.shutdown();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_assets_never_receive_the_browser_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = boot(dir.path());
+    let mut state = web_state(&services, HostMode::Server, false, vec![]);
+    std::fs::write(dir.path().join("index.html"), INDEX).unwrap();
+    for ui in [
+        UiAssets::Folder(dir.path().to_owned()),
+        ui(),
+        UiAssets::Embedded(Arc::new(|_| {
+            Some(UiFile {
+                bytes: INDEX.as_bytes().to_vec(),
+                mime: "text/html; charset=utf-8".to_owned(),
+            })
+        })),
+    ] {
+        state.ui = ui;
+        for path in ["/assets/old-build.js", "/assets/old-build.css", "/sw.js"] {
+            let answer = call(&state, "GET", path, "127.0.0.1", &[], None).await;
+            assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+            assert!(!answer.body.contains("__CINEVAULT_TRANSPORT__"));
+        }
+    }
+    services.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn health_requires_the_library_and_the_ui_but_not_provider_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = boot(dir.path());
+    let mut state = web_state(&services, HostMode::Server, false, vec![]);
+    state.ui = UiAssets::Folder(dir.path().to_owned());
+    state.keys_locked = true;
+    let health = |state| call(state, "GET", "/healthz", "127.0.0.1", &[], None);
+    let missing = health(&state).await;
+    assert_eq!(missing.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!missing.body.contains(dir.path().to_str().unwrap()));
+    std::fs::write(dir.path().join("index.html"), INDEX).unwrap();
+    let ready = health(&state).await;
+    assert_eq!(ready.status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&ready.body).unwrap(),
+        serde_json::json!({"status":"ok", "keys":"locked"})
+    );
+    services.shutdown();
+}
+
+// On Unix a pooled connection can still answer a query after the library path disappears.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn health_reports_a_library_that_went_away_after_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = boot(dir.path());
+    let state = web_state(&services, HostMode::Server, false, vec![]);
+    let path = services.db().path();
+    let moved = path.with_extension("moved");
+    std::fs::rename(path, &moved).unwrap();
+    let answer = call(&state, "GET", "/healthz", "127.0.0.1", &[], None).await;
+    std::fs::rename(&moved, path).unwrap();
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(answer.body.contains("Library unreadable"));
+    assert!(!answer.body.contains(dir.path().to_str().unwrap()));
+    services.shutdown();
+}
+
+#[tokio::test]
+async fn the_opening_library_answers_health_checks_before_it_is_ready() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // Bound the blocking worker too, so a failed probe cannot hang runtime shutdown.
+    let (release, hold) = std::sync::mpsc::channel();
+    let opening = crate::headless::while_opening(listener, move || {
+        hold.recv_timeout(std::time::Duration::from_secs(10))
+            .map_err(std::io::Error::other)
+    });
+    let probe = async move {
+        let answer = http(port, "GET", "/healthz", None, &[], None).await;
+        release.send(()).unwrap();
+        answer
+    };
+    let (opened, response) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(opening, probe)
+    })
+    .await
+    .unwrap();
+    let (listener, ()) = opened.unwrap();
+    let (status, _, body) = response.unwrap();
+    assert_eq!(status, 503);
+    assert!(body.contains("Library opening"));
+
+    // The next request must reach the regular routes on the same port.
+    let ready = axum::Router::new().route("/healthz", axum::routing::get(async || "Ready"));
+    let serving = tokio::spawn(async move { axum::serve(listener, ready).await });
+    let (status, _, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        http(port, "GET", "/healthz", None, &[], None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    serving.abort();
+    assert_eq!(status, 200);
+    assert_eq!(body, "Ready");
+}
+
 /// The desktop's resolver answers every unknown path with `index.html`, as Tauri's does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_deep_link_through_a_falling_back_resolver_gets_the_transport_marker() {
@@ -1491,4 +1598,163 @@ fn the_addresses_end_with_localhost() {
     for address in &list {
         assert!(address.starts_with("http://") && address.ends_with(":8787"));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browser_playlist_and_ranges_follow_part_numbers_without_exposing_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = boot(dir.path());
+    let state = web_state(&services, HostMode::Server, false, vec![]);
+    set_password(&state);
+    let (cookie, _) = signed_in(&state).await;
+    let headers = [("cookie", cookie.as_str())];
+    let folder = state.data_root.join("media");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("Film CD1.mp4"), b"first").unwrap();
+    std::fs::write(folder.join("Film CD2.mp4"), b"second").unwrap();
+    let source = folder.to_string_lossy().into_owned();
+    let id = services
+        .db()
+        .write(move |tx| {
+            cv_db::repo::data_sources::insert_source(tx, cv_domain::SourceKind::Movie, &source)?;
+            tx.execute_batch(
+                "INSERT INTO item (kind, title, stacked) VALUES ('movie', 'Film', 1)",
+            )?;
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO media_file (item_id, kind, directory, filename, stacking, video_codec)
+            VALUES (?1, 'video', ?2, 'Film CD2.mp4', 2, 'HEVC'), (?1, 'video', ?2, 'Film CD1.mp4', 1, 'AVC')",
+                (id, source),
+            )?;
+            tx.execute_batch(
+                "INSERT INTO stream (media_file_id, kind, codec)
+                 SELECT id, 'audio', 'AAC' FROM media_file WHERE stacking = 1;
+                 INSERT INTO stream (media_file_id, kind, codec)
+                 SELECT id, 'subtitle', 'SRT' FROM media_file WHERE stacking = 2;"
+            )?;
+            Ok(id)
+        })
+        .unwrap();
+    let playlist = format!("/api/media/{id}");
+    let peer = "127.0.0.1";
+    let unsigned = call(&state, "GET", &playlist, peer, &[], None).await;
+    assert_eq!(unsigned.status, StatusCode::UNAUTHORIZED);
+    let answer = call(&state, "GET", &playlist, peer, &headers, None).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&answer.body).unwrap(),
+        serde_json::json!({"title":"Film", "parts":2, "formats":[
+            {"mime":"video/mp4","video":"AVC","codecId":"","audio":["AAC"],"subtitles":0},
+            {"mime":"video/mp4","video":"HEVC","codecId":"","audio":[],"subtitles":1}
+        ]})
+    );
+    for (part, expected) in ["first", "second"].iter().enumerate() {
+        let url = format!("{playlist}/{part}");
+        let media = call(&state, "GET", &url, peer, &headers, None).await;
+        assert_eq!(media.body, *expected);
+        let download = call(&state, "POST", &url, peer, &headers, None).await;
+        assert!(
+            download.headers[header::CONTENT_DISPOSITION]
+                .to_str()
+                .unwrap()
+                .starts_with("attachment;")
+        );
+        assert_eq!(download.body, *expected);
+    }
+    std::fs::rename(folder.join("Film CD2.mp4"), folder.join("removed.mp4")).unwrap();
+    let missing = call(&state, "GET", &playlist, peer, &headers, None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    services.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_and_worker_track_the_same_release_without_caching_session_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = boot(dir.path());
+    let mut state = web_state(&services, HostMode::Server, false, vec![]);
+    set_password(&state);
+    let (cookie, csrf) = signed_in(&state).await;
+    let ui = dir.path().join("ui");
+    std::fs::create_dir(&ui).unwrap();
+    std::fs::write(
+        ui.join("sw.js"),
+        "self.addEventListener('fetch', () => {});",
+    )
+    .unwrap();
+    state.ui = UiAssets::Folder(ui.clone());
+    let mut previous = String::new();
+    for bundle in ["first", "next"] {
+        let page = format!(
+            r#"<html><head><script src="/assets/{bundle}-01234567.js"></script></head></html>"#
+        );
+        std::fs::write(ui.join("index.html"), page).unwrap();
+        let peer = "127.0.0.1";
+        let shell = call(
+            &state,
+            "GET",
+            "/movies/1",
+            peer,
+            &[("cookie", &cookie)],
+            None,
+        )
+        .await;
+        let worker = call(&state, "GET", "/sw.js", peer, &[], None).await;
+        let probe = call(&state, "HEAD", "/sw.js", peer, &[], None).await;
+        let build = probe.headers["x-cinevault-build"].to_str().unwrap();
+        assert_ne!(build, previous);
+        previous = build.to_owned();
+        assert_eq!(shell.headers[header::CACHE_CONTROL], "no-store");
+        assert!(
+            shell
+                .body
+                .contains(&format!(r#"window.__CINEVAULT_BUILD__="{build}""#))
+        );
+        assert!(shell.body.contains(&csrf));
+        assert!(
+            worker
+                .body
+                .contains(&format!(r#"self.__CINEVAULT_BUILD__="{build}""#))
+        );
+        assert!(!worker.body.contains(&csrf));
+        assert_eq!(worker.headers[header::CACHE_CONTROL], "no-cache");
+    }
+    services.shutdown();
+}
+
+mod backups;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_gaps_deep_link_and_command_share_the_signed_in_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = boot(dir.path());
+    let state = web_state(&services, HostMode::Server, false, Vec::new());
+    set_password(&state);
+    let session = signed_in(&state).await;
+    let page = call(
+        &state,
+        "GET",
+        "/gaps",
+        "192.168.1.30",
+        &[("cookie", &session.0)],
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("__CINEVAULT_TRANSPORT__"));
+    services
+        .db()
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO item(kind,title,path) VALUES ('show','Local series','/private')",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let result = invoke(&state, &session, "library_gaps", serde_json::json!({})).await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["data"]["shows"][0]["title"], "Local series");
+    assert_eq!(result["data"]["shows"][0]["coverageKnown"], false);
+    assert_eq!(result["data"]["collections"], serde_json::json!([]));
+    assert!(!result.to_string().contains("/private"));
+    services.shutdown();
 }

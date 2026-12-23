@@ -11,6 +11,13 @@
   /* Where the band ends relative to the old 400px band: just under the header's actions, so they sit on the artwork. */
   --backdrop-extra: -60px;
 }
+/* Leave room for the touch action above the poster on short phones. */
+@container pane (width < 640px) {
+  .cv-title-header,
+  .cv-title-backdrop {
+    --title-lead: clamp(64px, calc(30px + 100vh - 768px), 200px);
+  }
+}
 .cv-title-backdrop {
   position: absolute;
   inset: 0 0 auto 0;
@@ -18,10 +25,11 @@
   overflow: hidden;
   pointer-events: none;
 }
-/* In the shell's backdrop layer the band starts at the window's top edge, so it also covers the 38px title bar. */
+/* In the shell's backdrop layer the band starts at the window's top edge, so it also covers the title bar. */
 .cv-title-backdrop[data-in-shell] {
   height: calc(
-    var(--backdrop-h, 400px) + var(--title-lead, 30px) - 30px + var(--backdrop-extra) + 38px
+    var(--backdrop-h, 400px) + var(--title-lead, 30px) - 30px + var(--backdrop-extra) +
+      var(--content-top, 38px)
   );
   will-change: transform;
 }
@@ -43,14 +51,16 @@
   transform: scale(1.08);
   opacity: 0.6;
 }
-/* SCRIM: the one fade from the window ground up the artwork, so the title and ratings keep contrast. */
+/* SCRIM: follow the poster's lead rather than a percentage of the artwork. A wrapped action
+   group places the title higher in the band, particularly in a short desktop window. */
 .cv-title-backdrop-fade {
   position: absolute;
   inset: 0;
   background: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--surface-window) 5%, transparent) 0%,
-    color-mix(in srgb, var(--surface-window) 45%, transparent) 60%,
+    color-mix(in srgb, var(--surface-window) 64%, transparent) calc(var(--title-lead) + 24px),
+    color-mix(in srgb, var(--surface-window) 82%, transparent) calc(var(--title-lead) + 132px),
     var(--surface-window) 100%
   );
 }
@@ -75,19 +85,17 @@
   line-height: 1.65;
 }
 
-/* SCRIM (light theme): the artwork keeps its own colours at the top (no pale wash over it) and only
-   fades into the pale ground behind the title, ratings and actions, so dark text there keeps its
-   contrast. */
+/* Light artwork stays vivid at the top of the band, above the heading. */
 :root[data-theme="light"] .cv-title-backdrop-layer > :first-child {
   opacity: 1;
 }
+/* SCRIM: protect dark labels against a dark backdrop, even with a short title lead. */
 :root[data-theme="light"] .cv-title-backdrop-fade {
   background: linear-gradient(
     to bottom,
-    transparent 0%,
-    transparent 30%,
-    color-mix(in srgb, var(--surface-window) 55%, transparent) 62%,
-    color-mix(in srgb, var(--surface-window) 85%, transparent) 82%,
+    color-mix(in srgb, var(--surface-window) 36%, transparent) 0%,
+    color-mix(in srgb, var(--surface-window) 78%, transparent) calc(var(--title-lead) + 24px),
+    color-mix(in srgb, var(--surface-window) 90%, transparent) calc(var(--title-lead) + 132px),
     var(--surface-window) 100%
   );
 }
@@ -98,8 +106,8 @@
    picture rather than a card stuck on it. */
 .cv-art-btn {
   opacity: 0;
-  color: var(--text);
-  background-color: color-mix(in srgb, var(--surface-window) 55%, transparent);
+  color: var(--scrim-text);
+  background-color: var(--scrim);
   border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
   -webkit-backdrop-filter: blur(12px) saturate(1.2);
   backdrop-filter: blur(12px) saturate(1.2);
@@ -108,10 +116,10 @@
     background-color var(--dur-hover) var(--ease-out);
 }
 .cv-art-btn:hover {
-  background-color: color-mix(in srgb, var(--surface-window) 75%, transparent);
+  background-color: color-mix(in srgb, var(--scrim), var(--scrim-text) 12%);
 }
 .cv-art-btn:active {
-  background-color: color-mix(in srgb, var(--surface-window) 85%, transparent);
+  background-color: color-mix(in srgb, var(--scrim), var(--scrim-text) 18%);
 }
 .cv-art-btn[data-art-button="poster"]:focus-visible,
 .cv-art-btn[data-art-button="backdrop"]:focus-visible,
@@ -119,6 +127,10 @@
 [data-testid="title-poster"]:focus-within .cv-art-btn[data-art-button="poster"],
 .cv-title-header:hover .cv-art-btn[data-art-button="backdrop"],
 .cv-title-header:focus-within .cv-art-btn[data-art-button="backdrop"] {
+  opacity: 1;
+}
+/* Larger touch devices also need a visible target without hover. */
+:root[data-touch="true"] .cv-art-btn {
   opacity: 1;
 }
 /* Reduced motion: it appears at once. */

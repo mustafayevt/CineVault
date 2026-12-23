@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type {
   KeyboardEvent as ReactKeyboardEvent,
@@ -90,14 +90,38 @@ interface TableProps<T, K extends ListKey> {
   className?: string;
 }
 
-const HEADER_HEIGHT = 30;
+/** The shell marks touch browsers after mount, and the primary pointer may change later. */
+function watchTableSize(notify: () => void) {
+  const observer = new MutationObserver(notify);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-touch"],
+  });
+  return () => observer.disconnect();
+}
+
+function tableUsesTouch() {
+  return document.documentElement.dataset.touch === "true";
+}
+
+/** Row and header offsets must agree with the rendered heights, including after a density change. */
+function useTableSize() {
+  const touch = useSyncExternalStore(watchTableSize, tableUsesTouch);
+  return useMemo(() => {
+    const styles = getComputedStyle(document.documentElement);
+    return {
+      row: Number.parseFloat(styles.getPropertyValue("--h-row")) || (touch ? 48 : 34),
+      header: Number.parseFloat(styles.getPropertyValue("--h-thead")) || (touch ? 36 : 30),
+    };
+  }, [touch]);
+}
 
 /**
- * The one table: virtualised rows, a sticky 30px header in 12/600
+ * The one table: virtualised rows, a sticky 30px header (36px on touch) in 12/600
  * muted text with sort arrows, columns the user can resize (drag the edge, double-click it to fit
  * the content, or arrows on its handle) and reorder (drag a header, "Move left/right" in the header
  * menu, or Alt+Left/Right), remembered under `storageKey`. Drags move the DOM directly and commit
- * once on release (see `tableInteractions`), so the rows never render while the pointer moves. Rows are 34px with
+ * once on release (see `tableInteractions`), so the rows never render while the pointer moves. Rows are at least 34px (48px on touch) with
  * a hairline; hover and pressed take the next rungs, a selected row the gold tint, the current row a
  * 2px gold edge. Selection follows `useListSelection`; the menu key and right-click open `menu`.
  * The first and last columns sit on the 24px content inset.
@@ -111,7 +135,7 @@ export function Table<T, K extends ListKey>({
   storageKey,
   sort,
   onSortChange,
-  rowHeight = 34,
+  rowHeight: requestedHeight,
   bottomRoom = 16,
   menu,
   headerMenu,
@@ -120,6 +144,8 @@ export function Table<T, K extends ListKey>({
   className,
 }: TableProps<T, K>) {
   const id = useId();
+  const { row, header } = useTableSize();
+  const rowHeight = Math.max(requestedHeight ?? 0, row);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<TableLayout>(() => readLayout(storageKey));
   const headerGroupRef = useRef<HTMLDivElement>(null);
@@ -176,11 +202,12 @@ export function Table<T, K extends ListKey>({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
     overscan: 8,
-    scrollMargin: HEADER_HEIGHT,
-    scrollPaddingStart: HEADER_HEIGHT,
+    scrollMargin: header,
+    scrollPaddingStart: header,
     scrollPaddingEnd: bottomRoom,
   });
   const items = virtualizer.getVirtualItems();
+  useEffect(() => virtualizer.measure(), [virtualizer, header, rowHeight]);
   const firstShown = items[0]?.index ?? 0;
   const lastShown = items.at(-1)?.index ?? 0;
   useEffect(() => {
@@ -295,7 +322,11 @@ export function Table<T, K extends ListKey>({
         ? "justify-center text-center"
         : "justify-start";
   const edgePadding = (index: number) =>
-    cx(index === 0 ? "pl-6" : "pl-3", index === shown.length - 1 ? "pr-6" : "pr-3");
+    cx(
+      // The previous cell already adds the gap before a bare action column.
+      shown[index]?.bare ? "pl-0" : index === 0 ? "pl-6 @max-[640px]/pane:pl-4" : "pl-3",
+      index === shown.length - 1 ? "pr-6 @max-[640px]/pane:pr-4" : "pr-3",
+    );
   const columnStyle = (column: { width: number; grow?: boolean }) =>
     column.grow === true
       ? { flex: `1 0 ${column.width}px`, minWidth: column.width }
@@ -315,7 +346,8 @@ export function Table<T, K extends ListKey>({
       tabIndex={0}
       onKeyDown={onGridKeyDown}
       className={cx(
-        "relative min-h-0 overflow-auto bg-surface-window text-(length:--fs-13) text-text outline-none",
+        "relative min-h-0 overflow-auto bg-surface-window text-(length:--fs-13) text-text",
+        "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring",
         // While a header is dragged the whole table shows the grabbing hand.
         "[&[data-reordering]_*]:cursor-grabbing! [&[data-resizing]_*]:cursor-col-resize!",
         className,
@@ -452,7 +484,7 @@ export function Table<T, K extends ListKey>({
         </div>
       </div>
       {rows.length === 0 && empty !== undefined ? (
-        <div className="px-6 py-4 text-text-muted">{empty}</div>
+        <div className="px-6 py-4 text-text-muted @max-[640px]/pane:px-4">{empty}</div>
       ) : (
         <div
           ref={bodyGroupRef}
@@ -495,7 +527,7 @@ export function Table<T, K extends ListKey>({
                 )}
                 style={{
                   height: item.size,
-                  transform: `translateY(${item.start - HEADER_HEIGHT}px)`,
+                  transform: `translateY(${item.start - header}px)`,
                 }}
               >
                 {shown.map((column, index) => (

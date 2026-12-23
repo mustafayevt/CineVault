@@ -1,3 +1,4 @@
+import { Select } from "../../components/Select";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/Button";
@@ -65,6 +66,8 @@ function Example({ text }: { text: string | null }) {
  */
 export function NamingSection() {
   const naming = useNamingTemplates();
+  const [sizeUnit, setSizeUnit] = useState("GB");
+  const [places, setPlaces] = useState("2");
   const colon = colonStyleOf(useSettingsStore((state) => state.values[COLON_SETTING_KEY]));
   const metadataOnly = useMetadataOnly();
   const renameAfterScrape = useSettingsStore(
@@ -91,7 +94,11 @@ export function NamingSection() {
     const text = naming.valueOf(field);
     const start = input?.selectionStart ?? text.length;
     const end = input?.selectionEnd ?? text.length;
-    const next = insertToken(text, start, end, label);
+    const formatted =
+      label === "FileSize" && (sizeUnit !== "GB" || places !== "2")
+        ? `FileSize:${sizeUnit}:${places}`
+        : label;
+    const next = insertToken(text, start, end, formatted);
     caret.current = { field, at: next.caret };
     naming.change(field, next.text, true);
   };
@@ -211,10 +218,11 @@ export function NamingSection() {
             }}
             align="start"
             aria-label={t("settingsPage.naming.replace.title")}
-            className="w-[340px]"
+            className="w-[340px] max-w-[calc(100vw-32px)]"
             trigger={
-              <div className="inline-flex self-start">
+              <div className="inline-flex max-w-full self-start">
                 <SegmentedControl<string>
+                  className="max-w-full flex-wrap"
                   aria-label={t("settingsPage.naming.style")}
                   value={active === undefined ? "" : active.builtin ? active.id : "custom"}
                   options={[
@@ -264,6 +272,28 @@ export function NamingSection() {
               {styleProblem}
             </div>
           )}
+        </div>
+      </FormRow>
+      <FormRow label={t("settingsPage.naming.size")} hint={t("settingsPage.naming.sizeHint")}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            aria-label={t("settingsPage.naming.unit")}
+            value={sizeUnit}
+            options={[
+              ...["GB", "GiB", "MB", "MiB"].map((value) => ({ value, label: value })),
+              { value: "auto", label: t("settingsPage.naming.auto") },
+            ]}
+            onValueChange={setSizeUnit}
+          />
+          <Select
+            aria-label={t("settingsPage.naming.places")}
+            value={places}
+            options={["0", "1", "2", "3"].map((value) => ({
+              value,
+              label: t("settingsPage.naming.precision", { count: Number(value) }),
+            }))}
+            onValueChange={setPlaces}
+          />
         </div>
       </FormRow>
       {row(

@@ -136,7 +136,7 @@ describe("SegmentedControl keyboard", () => {
 });
 
 describe("Chip", () => {
-  it("is a 24px pill that toggles and shows a count", async () => {
+  it("is a 24px rounded toggle that shows a count", async () => {
     const onClick = vi.fn();
     const { rerender } = render(
       <Chip active={false} count={12} onClick={onClick}>
@@ -146,7 +146,7 @@ describe("Chip", () => {
     const chip = screen.getByRole("button", { name: "Unscraped12" });
     expect(chip).toHaveAttribute("aria-pressed", "false");
     expect(chip.className).toContain("h-(--h-chip)");
-    expect(chip.className).toContain("rounded-(--r-pill)");
+    expect(chip.className).toContain("rounded-(--r-6)");
     expect(screen.getByText("12").className).toContain("font-(weight:--fw-600)");
     await userEvent.click(chip);
     expect(onClick).toHaveBeenCalledOnce();

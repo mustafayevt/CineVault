@@ -31,6 +31,7 @@ export interface LibraryFilters {
   copies: boolean;
   /** What the listed titles must be missing, from the Needs fixing menu. */
   fix: readonly FixChoice[];
+  groups?: LibraryFacet[][];
 }
 
 const NO_FILTERS: LibraryFilters = {
@@ -44,7 +45,7 @@ const NO_FILTERS: LibraryFilters = {
 
 const DEFAULT_SORT: readonly LibrarySortKey[] = [{ field: "title", descending: false }];
 
-interface TypeState {
+export interface TypeState {
   view: LibraryView;
   sort: readonly LibrarySortKey[];
   filters: LibraryFilters;
@@ -68,6 +69,7 @@ interface LibraryStore {
   posterSize: PosterSize;
   setPosterSize: (size: PosterSize) => void;
   setType: (type: LibraryType) => void;
+  restoreView: (type: TitleType, state: TypeState, posterSize: PosterSize) => void;
   setView: (type: TitleType, view: LibraryView) => void;
   setSort: (type: TitleType, sort: readonly LibrarySortKey[]) => void;
   setFilters: (type: TitleType, change: Partial<LibraryFilters>) => void;
@@ -181,6 +183,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => {
     ...initial(),
     setType: (type) => update(() => ({ type })),
     setPosterSize: (posterSize) => update(() => ({ posterSize })),
+    restoreView: (type, state, posterSize) => update(() => ({ type, [type]: state, posterSize })),
     setView: (type, view) => patch(type, { view }),
     setSort: (type, sort) => patch(type, { sort }),
     setFilters: (type, change) =>
@@ -217,19 +220,19 @@ const chip = (field: LibraryChip["field"], values: string[]): LibraryChip => ({
 
 const flag = (field: LibraryChip["field"]): LibraryChip => chip(field, []);
 
-/** The chips a problem choice stands for; "all" is the union of the three flags. */
-export function problemChips(problems: ProblemChoice): LibraryChip[][] {
+/** The database applies the lifecycle flags before limiting the page. */
+export function problemChips(problems: ProblemChoice): LibraryChip[] {
   switch (problems) {
     case "any":
       return [];
     case "not-matched":
-      return [[flag("not_matched")]];
+      return [flag("not_matched")];
     case "uncertain":
-      return [[flag("review")]];
+      return [flag("review")];
     case "missing":
-      return [[flag("missing")]];
+      return [flag("missing")];
     case "all":
-      return [[flag("not_matched")], [flag("review")], [flag("missing")]];
+      return [flag("problems")];
   }
 }
 

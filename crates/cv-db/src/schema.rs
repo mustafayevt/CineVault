@@ -77,6 +77,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "title_choice",
         sql: include_str!("migrations/109_title_choice.sql"),
     },
+    Migration {
+        version: 110,
+        name: "nfo_revision",
+        sql: include_str!("migrations/110_nfo_revision.sql"),
+    },
+    Migration {
+        version: 111,
+        name: "movie_copy_keys",
+        sql: include_str!("migrations/111_movie_copy_keys.sql"),
+    },
 ];
 
 /// The schema version of this build: the last migration, or [`BASE_VERSION`] when there is none.
@@ -123,6 +133,7 @@ pub const TABLES: &[&str] = &[
     "history_title",
     "network_share",
     "copies_kept",
+    "nfo_revision",
 ];
 
 /// Every table of the current schema ([`TABLES`]).
@@ -169,6 +180,7 @@ pub(crate) fn apply_all(
     crate::repo::search::register_functions(conn)?;
     // A connection that is only migrated (a test library in memory) reads copies too.
     crate::repo::copies::register_functions(conn)?;
+    crate::repo::fingerprint::register_functions(conn)?;
     let before = current_version(conn)?;
     let newest = latest(migrations);
     if before > newest {

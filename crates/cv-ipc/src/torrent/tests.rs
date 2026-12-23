@@ -154,7 +154,7 @@ fn nothing_opens_while_the_feature_is_off() {
 // ------------------------------------------------------------------ torrent files
 
 fn torrent_bytes() -> Vec<u8> {
-    let mut bytes = b"d8:announce23:udp://tracker.example:804:infod6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:".to_vec();
+    let mut bytes = b"d8:announce24:udp://tracker.example:804:infod6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:".to_vec();
     bytes.extend_from_slice(&[7u8; 20]);
     bytes.extend_from_slice(b"ee");
     bytes
@@ -393,7 +393,11 @@ async fn a_file_download_is_refused_while_the_feature_is_off() {
 
 #[test]
 fn torrent_files_are_recognised_by_their_shape() {
-    assert!(is_torrent_file(&torrent_bytes()));
+    let complete = torrent_bytes();
+    assert!(is_torrent_file(&complete));
+    for end in 0..complete.len() {
+        assert!(!is_torrent_file(&complete[..end]), "cut at {end}");
+    }
     assert!(is_torrent_file(
         b"d13:announce-listll3:abcee4:infod4:name1:aee"
     ));
@@ -507,4 +511,42 @@ fn failed_tests_have_plain_messages() {
         "This is not a Torznab feed"
     );
     assert!(torznab_failure_message(&SourceError::Blocked).contains("web page"));
+}
+
+#[tokio::test]
+async fn a_failed_handoff_does_not_leave_a_file_or_replace_an_earlier_one() {
+    let lab = lab(true);
+    let url = serve(200, "application/x-bittorrent", torrent_bytes()).await;
+    let tmp = lab._dir.path().join("torrents").join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let first = tmp.join("Example.torrent");
+    std::fs::write(&first, b"previous request").unwrap();
+    let failed = Stub::failing("system refused to open file");
+    let error = open_torrent_file(&lab.service, &failed, &tmp, &url, "Example")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "failed");
+    assert_eq!(std::fs::read(&first).unwrap(), b"previous request");
+    let rejected = failed.paths.lock().unwrap()[0].clone();
+    assert_ne!(rejected, first);
+    assert!(!rejected.exists());
+}
+
+#[test]
+fn cleanup_ignores_other_files_and_symlinked_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let keep = dir.path().join("keep.txt");
+    std::fs::write(&keep, b"other data").unwrap();
+    clear_tmp(dir.path());
+    assert!(keep.exists());
+    #[cfg(unix)]
+    {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = dir.path().join("tmp");
+        std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+        let file = elsewhere.path().join("user.torrent");
+        std::fs::write(&file, b"unrelated").unwrap();
+        clear_tmp(&link);
+        assert!(file.exists());
+    }
 }

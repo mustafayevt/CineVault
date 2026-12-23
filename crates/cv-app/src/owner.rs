@@ -102,6 +102,12 @@ pub struct OwnerGuard {
     _lock: File,
 }
 
+impl OwnerGuard {
+    pub(crate) fn holds(&self, root: &Path) -> bool {
+        self.path.parent() == Some(root)
+    }
+}
+
 impl Drop for OwnerGuard {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);

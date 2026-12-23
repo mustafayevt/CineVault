@@ -1,5 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
+import { HardDrive, Unplug } from "lucide-react";
 
+import { Icon } from "../../components/Icon";
 import { SectionLabel } from "../../components/SectionLabel";
 import { SpaceBar } from "../../components/SpaceBar";
 import { Tooltip } from "../../components/Tooltip";
@@ -32,17 +34,17 @@ export function DriveMeters({ drives, collapsed }: DriveMetersProps) {
   });
   if (drives.length === 0) return null;
   return (
-    <section aria-labelledby="sidebar-drives" className="flex flex-col">
+    <section aria-labelledby="sidebar-drives" className="mb-4 flex flex-col">
       {collapsed ? (
         <h2 id="sidebar-drives" className="sr-only">
-          {t("shell.page.drives")}
+          {t("shell.storage")}
         </h2>
       ) : (
-        <SectionLabel as="h2" id="sidebar-drives" className="mb-0 px-2.5 pt-[18px] pb-1.5">
-          {t("shell.page.drives")}
+        <SectionLabel as="h2" id="sidebar-drives" className="mb-2! px-3 [&_h2]:tracking-[0.1em]">
+          {t("shell.storage")}
         </SectionLabel>
       )}
-      <ul className={cx("m-0 flex list-none flex-col gap-0.5 p-0", collapsed && "pt-3")}>
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {drives.map((drive) => {
           const free = format.size(drive.freeBytes);
           const tip = drive.online
@@ -67,31 +69,47 @@ export function DriveMeters({ drives, collapsed }: DriveMetersProps) {
                   data-drive={drive.id}
                   data-state={state}
                   className={cx(
-                    "cv-hoverable flex flex-col gap-1.5 rounded-(--r-6) py-[7px] no-underline",
+                    "cv-hoverable flex min-h-(--h-nav) rounded-(--r-10) py-2 no-underline",
                     selected
                       ? "bg-surface-active"
                       : "hover:bg-surface-floating-hover active:bg-surface-pressed",
-                    collapsed ? "items-center px-1.5" : "px-2.5",
-                    drive.online ? "text-text" : "text-text-disabled",
+                    collapsed
+                      ? "flex-col items-center justify-center gap-1 px-2"
+                      : "items-start gap-2.5 px-3",
+                    drive.online ? "text-text-2" : "text-text-disabled",
                   )}
                 >
-                  {collapsed ? null : (
-                    <span className="flex justify-between gap-2 text-(length:--fs-12) whitespace-nowrap">
-                      <span className="min-w-0 truncate font-(weight:--fw-600)">{drive.name}</span>
-                      <span
-                        className={
-                          !drive.online
-                            ? "text-text-disabled"
-                            : drive.low
-                              ? "text-warn"
-                              : "text-text-muted"
-                        }
-                      >
-                        {note}
+                  <Icon
+                    icon={drive.online ? HardDrive : Unplug}
+                    size={16}
+                    className={cx(
+                      "shrink-0",
+                      !collapsed && "mt-0.5",
+                      drive.online && drive.low && "text-warn",
+                    )}
+                  />
+                  <div className="flex min-w-0 flex-col gap-1.5 self-stretch grow">
+                    {collapsed ? null : (
+                      <span className="flex flex-wrap items-baseline justify-between gap-x-1 text-(length:--fs-13) leading-5">
+                        <span className="min-w-0 truncate font-(weight:--fw-500)">
+                          {drive.name}
+                        </span>
+                        <span
+                          className={cx(
+                            "text-(length:--fs-11) tabular-nums",
+                            !drive.online
+                              ? "text-text-disabled"
+                              : drive.low
+                                ? "text-warn"
+                                : "text-text-muted",
+                          )}
+                        >
+                          {note}
+                        </span>
                       </span>
-                    </span>
-                  )}
-                  <SpaceBar used={used} label={tip} state={state} />
+                    )}
+                    <SpaceBar className="h-1!" used={used} label={tip} state={state} />
+                  </div>
                 </Link>
               </Tooltip>
             </li>

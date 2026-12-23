@@ -1017,3 +1017,85 @@ fn the_titles_of_listed_languages_are_found_for_the_rule() {
         "a title already using its original title is not listed again"
     );
 }
+
+#[test]
+fn episode_edits_validate_the_whole_batch_and_preserve_shared_files_and_old_locks() {
+    let lab = Lab::new();
+    let folder = lab.root.path();
+    fs::write(folder.join("S01E01E02.mkv"), b"video").unwrap();
+    let mut show = Item::show("Test");
+    show.core.path = folder.to_string_lossy().into_owned();
+    let show = lab.insert(show);
+    let insert = |number, title| {
+        let mut item = Item::episode(show, title);
+        item.core.media_files.push(MediaFile::new(
+            MediaFileType::Video,
+            folder.to_string_lossy(),
+            "S01E01E02.mkv",
+        ));
+        if let ItemDetail::Episode(e) = &mut item.detail {
+            e.numbers.set(EpisodeNumber::aired(1, number));
+            e.multi_episode = true;
+        }
+        lab.insert(item)
+    };
+    let first = insert(1, "First");
+    let second = insert(2, "Second");
+    let nfo = folder.join("S01E01E02.nfo");
+    let settings = NfoSettings::default();
+    let edit = |id, title| super::EpisodeEdit {
+        id,
+        changes: entries(vec![("title", text(title)), ("plot", text("Hand edited"))]),
+        protect: vec!["title".into(), "plot".into()],
+        unprotect: vec![],
+    };
+    lab.service.set_field_lock(first, "plot", true).unwrap();
+    let mut invalid = edit(second, "Valid");
+    invalid
+        .changes
+        .extend(entries(vec![("first_aired", text("2024-02-31"))]));
+    assert!(
+        lab.service
+            .save_episodes(vec![edit(first, "Changed"), invalid], &settings)
+            .is_err()
+    );
+    assert_eq!(lab.item(first).core.title, "First");
+    assert_eq!(lab.service.load(first).unwrap().locked_fields, ["plot"]);
+    assert!(!nfo.exists());
+    let report = lab
+        .service
+        .save_episodes(vec![edit(first, "Changed")], &settings)
+        .unwrap()
+        .remove(0);
+    assert_eq!(report.added_locks, ["title"]);
+    assert_eq!(
+        report.saved.nfo_files_written, 1,
+        "{:?}",
+        report.saved.nfo_problem
+    );
+    let xml = fs::read_to_string(&nfo).unwrap();
+    assert_eq!(xml.matches("<episodedetails>").count(), 2);
+    for value in ["Changed", "Hand edited", "Second"] {
+        assert!(xml.contains(value));
+    }
+    let undo = super::EpisodeEdit {
+        id: first,
+        changes: report.saved.previous,
+        protect: report.removed_locks,
+        unprotect: report.added_locks,
+    };
+    lab.service.save_episodes(vec![undo], &settings).unwrap();
+    assert_eq!(lab.service.load(first).unwrap().locked_fields, ["plot"]);
+    assert_eq!(lab.item(first).core.title, "First");
+    assert_eq!(lab.item(second).core.title, "Second");
+    let batch = lab
+        .service
+        .save_episodes(vec![edit(first, "One"), edit(second, "Two")], &settings)
+        .unwrap();
+    assert_eq!(
+        batch.iter().map(|r| r.saved.nfo_files_written).sum::<u32>(),
+        1
+    );
+    let xml = fs::read_to_string(nfo).unwrap();
+    assert!(xml.contains("One") && xml.contains("Two"));
+}

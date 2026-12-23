@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { useShellStore } from "../../stores/shell";
 import type { Theme } from "../../stores/shell";
 import { SIDEBAR_SETTING_KEY, useSetting, useSettingsStore } from "./settingsStore";
+import { paletteOf } from "./palettes";
+import type { Palette } from "./palettes";
 import { readBootLook, saveBootLook } from "./bootLook";
 import { DEFAULT_ZOOM, applyNativeZoom, snapZoom } from "./zoom";
 
@@ -43,12 +45,14 @@ export function applyAppearance(
   root: HTMLElement,
   look: {
     theme: Theme;
+    palette?: Palette;
     motion?: MotionPreference;
     /** The operating system's prefers-reduced-motion, used when `motion` is "system". */
     systemReducedMotion?: boolean;
   },
 ) {
   root.dataset.theme = look.theme;
+  root.dataset.palette = paletteOf(look.palette);
   const motion = resolveMotion(look.motion ?? "system", look.systemReducedMotion ?? false);
   if (motion === null) delete root.dataset.motion;
   else root.dataset.motion = motion;
@@ -62,6 +66,7 @@ export function applyAppearance(
 export function useAppearance(): void {
   const stored = {
     theme: useSetting<ThemePreference>("appearance.theme"),
+    palette: useSetting<Palette>("appearance.palette"),
     motion: useSetting<MotionPreference>("appearance.motion"),
     zoom: useSetting<number>("appearance.zoom"),
   };
@@ -71,13 +76,15 @@ export function useAppearance(): void {
   const [boot] = useState(readBootLook);
   const {
     theme: preference,
+    palette: selected,
     motion,
     zoom,
   } = ready || boot === null ? stored : { ...boot, zoom: boot.zoom ?? DEFAULT_ZOOM };
 
+  const palette = paletteOf(selected);
   useEffect(() => {
-    if (ready) saveBootLook({ theme: preference, motion, zoom });
-  }, [ready, preference, motion, zoom]);
+    if (ready) saveBootLook({ theme: preference, palette, motion, zoom });
+  }, [ready, preference, palette, motion, zoom]);
 
   // The whole webview zooms, so layout, text and images scale like a program's own zoom.
   useEffect(() => {
@@ -91,6 +98,7 @@ export function useAppearance(): void {
       const theme = resolveTheme(preference, light?.matches ?? false);
       applyAppearance(document.documentElement, {
         theme,
+        palette,
         motion,
         systemReducedMotion: reduced?.matches ?? false,
       });
@@ -103,7 +111,7 @@ export function useAppearance(): void {
     return () => {
       for (const query of active) query.removeEventListener("change", apply);
     };
-  }, [preference, motion]);
+  }, [preference, palette, motion]);
 }
 
 /** Loads the stored settings once and puts the saved sidebar choice back. */

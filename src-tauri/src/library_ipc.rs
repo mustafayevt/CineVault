@@ -57,6 +57,16 @@ pub async fn list_library_rows(
     cv_ipc::library::list_library_rows(reader, query, offset, limit).await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn list_library_index(
+    library: State<'_, LibraryState>,
+    images: State<'_, ImageState>,
+    query: LibraryQueryDto,
+) -> Result<Vec<(String, f64)>, LibraryCommandError> {
+    cv_ipc::library::list_library_index(reader(&library, &images)?, query).await
+}
+
 /// The filters of the full catalogue that exist for a library, in picker order.
 #[tauri::command]
 #[specta::specta]
@@ -125,4 +135,13 @@ pub async fn library_counts(
 ) -> Result<LibraryCountsDto, LibraryCommandError> {
     let reader = reader(&library, &images)?;
     cv_ipc::library::library_counts(reader).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn library_gaps(
+    library: State<'_, LibraryState>,
+    images: State<'_, ImageState>,
+) -> Result<LibraryGapsDto, LibraryCommandError> {
+    cv_ipc::library::library_gaps(reader(&library, &images)?).await
 }

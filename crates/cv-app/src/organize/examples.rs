@@ -55,6 +55,7 @@ pub(crate) fn episode_example(renamer: &TvRenamer) -> Option<Example> {
     }
     let mut file = video(1920, 1080, &["HDR10"], "DTS", 6);
     file.container_format = "Matroska".to_owned();
+    file.size_bytes = 805_306_368;
     episode.core.media_files.push(file);
     if let ItemDetail::Episode(fields) = &mut episode.detail {
         fields.media_source = MediaSource::Bluray;
@@ -90,6 +91,7 @@ fn fits(kind: ExampleKind, item: &Item) -> bool {
 fn video(width: u32, height: u32, hdr: &[&str], codec: &str, channels: u32) -> MediaFile {
     let mut file = MediaFile::new(MediaFileType::Video, "sample", "sample.mkv");
     file.container_format = "Matroska".to_owned();
+    file.size_bytes = 21_474_836_480;
     file.width = width;
     file.height = height;
     file.hdr_formats = hdr.iter().map(|h| (*h).to_owned()).collect();

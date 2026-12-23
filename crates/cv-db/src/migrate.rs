@@ -114,6 +114,7 @@ fn snapshot(conn: &Connection, db_path: &Path, version: u32) -> DbResult<PathBuf
         .map_or(0, |d| d.as_millis());
     let target = dir.join(format!("{stem}-v{version}-{millis}.db"));
 
+    backup::reserve_snapshot(&target)?;
     let result = conn
         .execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
         .map_err(|e| DbError::Backup(format!("cannot write {}: {e}", target.display())))

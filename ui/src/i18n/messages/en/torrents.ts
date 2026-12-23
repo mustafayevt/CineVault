@@ -1,5 +1,31 @@
 /** English strings of the torrents area. Merged with the other areas in `../../catalog.ts`. */
 export const torrents = {
+  "torrentsPage.coverage.title": "Episode coverage",
+  "torrentsPage.coverage.adds": "Fills these gaps",
+  "torrentsPage.coverage.held": "Already in your library",
+  "torrentsPage.coverage.left": "Still missing from this show",
+  "torrentsPage.coverage.none": "None",
+  "torrents.profile.title": "Release profiles",
+  "torrents.profile.description":
+    "Rank releases by your preferences. Missing details stay visible. Excluded groups are hidden.",
+  "torrents.profile.saved": "Saved profiles",
+  "torrents.profile.new": "New profile",
+  "torrents.profile.name": "Profile name",
+  "torrents.profile.groups": "Exclude release groups",
+  "torrents.profile.groupsHint": "Group names separated by commas",
+  "torrents.profile.use": "Save and apply",
+  "torrents.profile.off": "Turn off",
+  "torrents.profile.blocked": "This profile excludes every remaining release.",
+  "torrents.profile.storage":
+    "Could not save profiles on this device. Check your storage and try again.",
+  "torrents.profile.changed": "Profiles changed in another window. Reopen to see the latest list.",
+  "torrents.profile.duplicate": "A profile already uses that name.",
+  "torrents.profile.invalid":
+    "Choose a name and at least one preference. Check size and seeder limits.",
+  "torrents.profile.fit": "{hits} of {total} preferences matched",
+  "torrents.profile.yes": "Matches",
+  "torrents.profile.no": "Does not match",
+  "torrents.profile.unknown": "Unknown",
   // Torrent search
   "torrents.retryAll": "Retry all",
   "torrents.offline": "You are offline. Search again when the connection is back.",
@@ -71,6 +97,7 @@ export const torrents = {
   "torrents.age.months": "{count} mo",
   "torrents.age.years": "{count} y",
   "torrents.action.copyMagnet": "Copy magnet link",
+  "torrents.toast.browser": "Check your browser or torrent app to finish opening the link.",
   "torrents.toast.sent": "Sent to your torrent app",
   "torrents.toast.copied": "Magnet link copied",
   "torrents.toast.copyFailed": "The magnet link could not be copied",
@@ -348,4 +375,17 @@ export const torrents = {
   "wishlist.error.save": "The Wishlist could not be changed",
   "wishlist.error.add": "The title could not be added to your Wishlist",
   "wishlist.error.check": "The Wishlist could not be checked",
+  "torrents.issue.summary":
+    "{count, plural, one {# source needs attention} other {# sources need attention}}",
+  "torrents.issue.last": "Last successful contact on {when}",
+  "torrents.issue.never": "No successful contact recorded",
+  "torrents.issue.retry": "Retry {name}",
+  "torrents.issue.timeout": "The request timed out. Try again.",
+  "torrents.issue.unreachable": "Check your connection and try again.",
+  "torrents.issue.limited": "Too many requests. Wait a few minutes before retrying.",
+  "torrents.issue.blocked": "The site blocked the request. Review Torrent sources in Settings.",
+  "torrents.issue.key": "Check the API key in Torrent sources.",
+  "torrents.issue.answer": "The response could not be read. Check this source in Settings.",
+  "torrents.issue.connect": "Check your connection, then choose Check sources now.",
+  "torrents.issue.manager": "Review the site in the indexer manager, then check sources again.",
 } as const;

@@ -344,6 +344,48 @@ pub struct WishEntry {
     pub matches: Vec<WishMatch>,
 }
 
+/// Only the entry fields that can invalidate a search. Reading and comparing these in
+/// the write transaction also distinguishes a deleted row from an id reused by another title.
+struct CheckVersion {
+    id: i64,
+    kind: MediaKind,
+    tmdb_id: u64,
+    added_ms: i64,
+    checked_ms: Option<i64>,
+    scope: WishScope,
+    criteria: WishCriteria,
+    held_copies: u32,
+}
+
+impl CheckVersion {
+    fn of(entry: &WishEntry) -> Self {
+        Self {
+            id: entry.id,
+            kind: entry.kind,
+            tmdb_id: entry.tmdb_id,
+            added_ms: entry.added_ms,
+            checked_ms: entry.checked_ms,
+            scope: entry.scope,
+            criteria: entry.criteria.clone(),
+            held_copies: entry.held_copies,
+        }
+    }
+
+    fn current(&self, conn: &rusqlite::Connection) -> cv_db::DbResult<bool> {
+        let Some(row) = rows::get(conn, self.id)? else {
+            return Ok(false);
+        };
+        Ok(row.done_ms.is_none()
+            && row.kind == kind_text(self.kind)
+            && u64::try_from(row.tmdb_id).ok() == Some(self.tmdb_id)
+            && row.added_ms == self.added_ms
+            && row.checked_ms == self.checked_ms
+            && row.scope == self.scope.as_text()
+            && WishCriteria::from_json(&row.criteria_json) == self.criteria
+            && row.held_copies == i64::from(self.held_copies))
+    }
+}
+
 /// What a new entry is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WishRequest {
@@ -515,13 +557,22 @@ fn entry_of(row: WishRow, matches: Vec<WishMatch>, library: Option<LibraryLink>)
 }
 
 fn match_of(row: MatchRow) -> WishMatch {
+    // Persisted matches may predate validation, including those in restored libraries.
+    let expected = cv_torrent::magnet::normalise_info_hash(&row.key);
+    let magnet = row.magnet.filter(|link| {
+        cv_torrent::magnet::validate_magnet(link)
+            .is_ok_and(|parsed| expected.as_ref().is_none_or(|key| key == &parsed.info_hash))
+    });
     WishMatch {
         key: row.key,
         name: row.name,
         size: row.size.and_then(|size| u64::try_from(size).ok()),
         seeders: row.seeders.and_then(|seeders| u32::try_from(seeders).ok()),
-        magnet: row.magnet,
-        torrent_url: row.torrent_url,
+        magnet,
+        torrent_url: row
+            .torrent_url
+            .as_deref()
+            .and_then(cv_torrent::model::web_page),
         sources: row
             .sources
             .split(',')
@@ -581,7 +632,9 @@ impl TorrentService {
                     entry.scope,
                     &entry.criteria,
                 )?;
-                self.judge(&mut entry, holding.meeting, now)?;
+                if !self.judge(&mut entry, holding.meeting, now)? {
+                    continue;
+                }
                 if entry.done_ms.is_none() {
                     entry.held = holding.copy;
                 }
@@ -592,26 +645,40 @@ impl TorrentService {
     }
 
     /// Marks the entry done when more copies meet its criteria than when it was saved, or lowers
-    /// the number saved when fewer do.
+    /// the number saved when fewer do. False means a concurrent change invalidated the entry.
     fn judge(
         &self,
         entry: &mut WishEntry,
         meeting: u32,
         now: i64,
-    ) -> Result<(), TorrentServiceError> {
-        let id = entry.id;
-        if meeting > entry.held_copies {
-            self.db
-                .write(move |tx| rows::mark_done(tx, id, now))
-                .map_err(|e| library_error(&e))?;
-            entry.done_ms = Some(now);
-        } else if meeting < entry.held_copies {
-            self.db
-                .write(move |tx| rows::lower_held(tx, id, i64::from(meeting)))
-                .map_err(|e| library_error(&e))?;
-            entry.held_copies = meeting;
+    ) -> Result<bool, TorrentServiceError> {
+        if meeting == entry.held_copies {
+            return Ok(true);
         }
-        Ok(())
+        let version = CheckVersion::of(entry);
+        let done = meeting > entry.held_copies;
+        let current = self
+            .db
+            .write(move |tx| {
+                if !version.current(tx)? {
+                    return Ok(false);
+                }
+                if done {
+                    rows::mark_done(tx, version.id, now)?;
+                } else {
+                    rows::lower_held(tx, version.id, i64::from(meeting))?;
+                }
+                Ok(true)
+            })
+            .map_err(|e| library_error(&e))?;
+        if current {
+            if done {
+                entry.done_ms = Some(now);
+            } else {
+                entry.held_copies = meeting;
+            }
+        }
+        Ok(current)
     }
 
     /// What the library holds of a title and scope, and how many of those copies meet the
@@ -647,9 +714,7 @@ impl TorrentService {
                 else {
                     return Ok(Holding::default());
                 };
-                let held = show.held.iter().any(|(s, _)| *s == season);
-                let missing = show.missing.iter().any(|(s, _)| *s == season);
-                if !held || missing {
+                if !show.has_aired_season(season) {
                     return Ok(Holding::default());
                 }
                 Scope::Season(season)
@@ -913,7 +978,7 @@ impl TorrentService {
         for entry in self.wishlist_at(now)? {
             let due = entry
                 .checked_ms
-                .is_none_or(|checked| now - checked >= CHECK_EVERY_MS);
+                .is_none_or(|checked| now.saturating_sub(checked) >= CHECK_EVERY_MS);
             if entry.done_ms.is_some() || (due_only && !due) {
                 continue;
             }
@@ -926,22 +991,30 @@ impl TorrentService {
     /// Checks one entry and stores what it found. Returns how many releases were new.
     async fn check_entry(&self, entry: &WishEntry, now: i64) -> Result<usize, TorrentServiceError> {
         let id = entry.id;
-        let record = |note: Option<CheckNote>, target: Option<(u16, u16)>| {
+        let record = |note: Option<CheckNote>,
+                      target: Option<(u16, u16)>,
+                      kept: Vec<MatchRow>,
+                      version: CheckVersion| {
             let note = note.map(|note| note.as_text());
             let target = target.map(episode_code);
             self.db
                 .write(move |tx| {
-                    rows::record_check(tx, id, now, note.as_deref(), target.as_deref())
+                    if !version.current(tx)? {
+                        return Ok(0);
+                    }
+                    rows::record_check(tx, id, now, note.as_deref(), target.as_deref())?;
+                    rows::store_matches(tx, &kept)
                 })
                 .map_err(|e| library_error(&e))
         };
+        let note_only = |note, target| record(note, target, Vec::new(), CheckVersion::of(entry));
         let details = match self.title_details(entry.kind, entry.tmdb_id).await {
             Ok(details) => details,
             Err(TorrentServiceError::Torrent(error)) => {
                 return Err(TorrentServiceError::Torrent(error));
             }
             Err(error) => {
-                record(Some(CheckNote::Failed(error.to_string())), entry.target)?;
+                note_only(Some(CheckNote::Failed(error.to_string())), entry.target)?;
                 return Ok(0);
             }
         };
@@ -961,18 +1034,18 @@ impl TorrentService {
                 let episodes = match self.episode_rows(entry.tmdb_id).await {
                     Ok(episodes) => episodes,
                     Err(error) => {
-                        record(Some(CheckNote::Failed(error.to_string())), entry.target)?;
+                        note_only(Some(CheckNote::Failed(error.to_string())), entry.target)?;
                         return Ok(0);
                     }
                 };
                 match next_episode(&episodes, &held, today()) {
                     NextEpisode::Look(number) => (Scope::Episode(number.0, number.1), Some(number)),
                     NextEpisode::Airs(number, date) => {
-                        record(Some(CheckNote::Airs(date)), Some(number))?;
+                        note_only(Some(CheckNote::Airs(date)), Some(number))?;
                         return Ok(0);
                     }
                     NextEpisode::None => {
-                        record(Some(CheckNote::NoNewEpisode), entry.target)?;
+                        note_only(Some(CheckNote::NoNewEpisode), entry.target)?;
                         return Ok(0);
                     }
                 }
@@ -988,9 +1061,7 @@ impl TorrentService {
                 &entry.criteria,
             )?
             .meeting;
-        self.judge(&mut judged, meeting, now)?;
-        if judged.done_ms.is_some() {
-            record(None, target)?;
+        if !self.judge(&mut judged, meeting, now)? || judged.done_ms.is_some() {
             return Ok(0);
         }
         let query = self.build_query(&details, scope)?;
@@ -1005,7 +1076,7 @@ impl TorrentService {
                 for (source, result) in &summary.outcomes {
                     self.note_outcome(&source.0, result);
                 }
-                (summary.answered() == 0 && summary.failed() > 0).then_some(CheckNote::NoSource)
+                (summary.answered() == 0 && summary.total == 0).then_some(CheckNote::NoSource)
             }
             Outcome::Cancelled => Some(CheckNote::NoSource),
         };
@@ -1034,10 +1105,8 @@ impl TorrentService {
                 state: MatchState::New,
             })
             .collect();
-        record(note, target)?;
-        self.db
-            .write(move |tx| rows::store_matches(tx, &kept))
-            .map_err(|e| library_error(&e))
+        self.ensure_accepted()?;
+        record(note, target, kept, CheckVersion::of(&judged))
     }
 }
 

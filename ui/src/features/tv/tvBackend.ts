@@ -23,6 +23,7 @@ import type {
 import { restoreWatchedStates } from "../curation/watchedRestore";
 import type { WatchedChange } from "../curation/watchedRestore";
 import { DetailRequestError } from "../detail/detailBackend";
+import { currentEditBackend } from "../edit/editBackend";
 import type { NfoPreview } from "../detail/detailBackend";
 import { createSyntheticTvBackend } from "./syntheticTv";
 
@@ -136,6 +137,6 @@ export function currentTvBackend(): TvBackend {
   if (override !== null) return override;
   if (isTauri()) return tauriTvBackend;
   // A plain browser has no database: it shows one fixture show so the pages can be developed.
-  fallback ??= createSyntheticTvBackend();
+  fallback ??= createSyntheticTvBackend(currentEditBackend());
   return fallback;
 }

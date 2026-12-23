@@ -19,13 +19,25 @@ export function EditFootBar({
   onSave,
   className,
 }: {
-  session: EditSession;
+  session: Pick<
+    EditSession,
+    "dirtyKeys" | "guard" | "saving" | "errors" | "save" | "discard" | "start"
+  >;
   onSave: () => void;
   className?: string;
 }) {
   const { dirtyKeys, guard, saving, errors } = session;
   const keep = useRef<HTMLButtonElement>(null);
   const { blocked, stay } = guard;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      if (dirtyKeys.length > 0 && !saving && !blocked) onSave();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dirtyKeys, saving, blocked, onSave]);
   const stayNow = useRef(stay);
   useEffect(() => {
     stayNow.current = stay;

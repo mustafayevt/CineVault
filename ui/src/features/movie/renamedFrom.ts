@@ -1,3 +1,4 @@
+import { showcase } from "../images/showcase";
 import { useQuery } from "@tanstack/react-query";
 import { isTauri } from "@tauri-apps/api/core";
 
@@ -66,7 +67,9 @@ const fixture: RenameHistoryBackend = {
     Promise.resolve(
       id === "1"
         ? {
-            from: "Dune.Part.Two.2024.2160p.UHD.BluRay.x265-HDR",
+            from: showcase
+              ? "Orbital.2025.2160p.WEB-DL.DV.HDR10"
+              : "Dune.Part.Two.2024.2160p.UHD.BluRay.x265-HDR",
             atMs: Date.now() - 2 * 60 * 60 * 1000,
           }
         : null,

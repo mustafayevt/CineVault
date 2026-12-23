@@ -54,17 +54,32 @@ pub struct PendingMedia {
 /// The online movies and episodes that have a video without media info, in item order. `limit`
 /// caps the list (`usize::MAX` for all of them).
 pub fn pending_media_info(conn: &Connection, limit: usize) -> DbResult<Vec<PendingMedia>> {
+    pending_media_info_in(conn, limit, None)
+}
+
+/// Restrict pending reads to a scan's items. An empty selection never means the whole library.
+pub fn pending_media_info_in(
+    conn: &Connection,
+    limit: usize,
+    ids: Option<&[ItemId]>,
+) -> DbResult<Vec<PendingMedia>> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let selected = ids.map(serde_json::to_string).transpose()?;
+    let scope = if selected.is_some() {
+        "AND i.id IN (SELECT value FROM json_each(?2))"
+    } else {
+        "AND ?2 IS NULL"
+    };
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT i.id, i.title FROM item i \
-         WHERE i.availability = 'online' AND i.trashed_entry IS NULL \
+         WHERE i.availability = 'online' AND i.trashed_entry IS NULL {scope} \
            AND i.kind IN ('movie', 'episode') \
            AND EXISTS (SELECT 1 FROM media_file m \
                        WHERE m.item_id = i.id AND m.kind = 'video' AND m.container_format = '' \
                          AND {NOT_MARKED_UNREADABLE} AND {NOT_COVERED_DISC_MARKER}) \
          ORDER BY i.id LIMIT ?1"
     ))?;
-    let mut rows = stmt.query([limit])?;
+    let mut rows = stmt.query(params![limit, selected])?;
     let mut pending = Vec::new();
     while let Some(row) = rows.next()? {
         pending.push(PendingMedia {

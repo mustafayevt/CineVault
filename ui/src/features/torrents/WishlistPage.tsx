@@ -1,6 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Check, Pencil, Plus, RefreshCw, RotateCcw, Search, Send, Trash2, X } from "lucide-react";
+import {
+  CircleCheck,
+  Clock3,
+  ListChecks,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "../../components/Button";
@@ -54,10 +66,10 @@ function failed(title: string, error: unknown) {
   notify({ severity: "error", title, detail: messageOf(error) });
 }
 
-/** The poster of an entry, 40px wide. */
+/** The poster of an entry, also used when adding a title. */
 function Poster({ title, posterKey }: { title: string; posterKey: string | null }) {
   return (
-    <div className="relative aspect-[2/3] w-[40px] shrink-0 overflow-hidden rounded-(--r-6) bg-surface-active">
+    <div className="relative aspect-[2/3] w-(--space-16) shrink-0 @max-[840px]/pane:w-(--space-12) overflow-hidden rounded-(--r-6) bg-surface-active">
       {posterKey === null ? (
         <PlaceholderPoster title={title} className="size-full" />
       ) : (
@@ -71,17 +83,22 @@ function Poster({ title, posterKey }: { title: string; posterKey: string | null 
 function EntryTitle({ entry }: { entry: WishEntry }) {
   const name = titleName(entry);
   const link = entry.inLibrary;
-  const className = "max-w-full truncate text-(length:--fs-14) font-(weight:--fw-600) text-text";
+  const className =
+    "max-w-full truncate text-(length:--fs-20) font-(weight:--fw-600) text-text @max-[840px]/pane:text-(length:--fs-16)";
   if (link === null) return <span className={className}>{name}</span>;
   return entry.kind === "show" ? (
-    <Link to="/tv/$showId" params={{ showId: link.itemId }} className={`${className} cv-link`}>
+    <Link
+      to="/tv/$showId"
+      params={{ showId: link.itemId }}
+      className={`${className} no-underline hover:underline`}
+    >
       {name}
     </Link>
   ) : (
     <Link
       to="/movies/$movieId"
       params={{ movieId: link.itemId }}
-      className={`${className} cv-link`}
+      className={`${className} no-underline hover:underline`}
     >
       {name}
     </Link>
@@ -104,38 +121,39 @@ function MatchRow({ match, fresh, onSend, onDismiss }: MatchRowProps) {
     <li
       data-testid="wish-match"
       data-state={sent ? "sent" : fresh ? "new" : "seen"}
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-(--r-6) px-2 py-1 hover:bg-surface-hover"
+      className="cv-hoverable flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-(--r-6) px-2 py-2 hover:bg-surface-raised @max-[840px]/pane:px-0"
     >
       <span className="flex w-[92px] shrink-0">
         <QualityBadge quality={tierOf(match)} hdr={match.hdr ?? false} />
       </span>
-      <div
-        className={cx(
-          "flex min-w-0 flex-1 flex-col @max-[640px]/pane:basis-[calc(100%-104px)]",
-          sent && "opacity-60",
-        )}
-      >
-        <span className="truncate font-mono text-(length:--fs-12) text-text" title={match.name}>
+      <div className="flex min-w-0 flex-1 flex-col @max-[840px]/pane:basis-[calc(100%-104px)]">
+        <span
+          className={cx(
+            "cv-selectable truncate font-mono text-(length:--fs-13)",
+            sent ? "text-text-2" : "text-text",
+          )}
+          title={match.name}
+        >
           {match.name}
         </span>
         {quality === "" ? null : (
           <span className="truncate text-(length:--fs-12) text-text-muted">{quality}</span>
         )}
       </div>
-      <span className="w-[72px] shrink-0 text-right text-(length:--fs-12) text-text-2 tabular-nums @max-[640px]/pane:w-auto">
+      <span className="w-[72px] shrink-0 text-right text-(length:--fs-13) text-text-2 tabular-nums @max-[840px]/pane:w-auto">
         {match.size === null ? "" : format.size(match.size)}
       </span>
-      <span className="w-[88px] shrink-0 text-right text-(length:--fs-12) text-text-2 tabular-nums @max-[640px]/pane:w-auto">
+      <span className="w-[88px] shrink-0 text-right text-(length:--fs-13) text-text-2 tabular-nums @max-[840px]/pane:w-auto">
         {match.seeders === null ? "" : t("wishlist.match.seeders", { count: match.seeders })}
       </span>
-      <span className="flex w-[48px] shrink-0 justify-end @max-[640px]/pane:w-auto">
+      <span className="flex w-(--space-16) shrink-0 justify-end @max-[840px]/pane:w-auto">
         {fresh && !sent ? <Tag variant="ok">{t("wishlist.match.new")}</Tag> : null}
+        {sent ? <Tag>{t("wishlist.match.sent")}</Tag> : null}
       </span>
-      {sent ? <Tag>{t("wishlist.match.sent")}</Tag> : null}
-      <div className="flex shrink-0 items-center gap-1 @max-[640px]/pane:ml-auto">
+      <div className="flex max-w-full items-center gap-1 @max-[840px]/pane:ml-auto">
         <Button
-          size="sm"
           icon={Send}
+          className="min-w-0 shrink! @max-[640px]/pane:whitespace-normal"
           variant={sent ? "ghost" : "default"}
           disabled={match.magnet === null && match.torrentUrl === null}
           onClick={onSend}
@@ -285,20 +303,20 @@ function EntryCard({ entry, now, fresh, editing, onEdit, highlight = false }: En
       data-done={done ? "true" : "false"}
       data-highlight={highlight ? "true" : undefined}
       className={cx(
-        "flex min-w-0 flex-col gap-2 rounded-(--r-10) border border-solid bg-surface-card p-3",
-        highlight ? "border-gold" : "border-line-edge",
+        "flex min-w-0 flex-col gap-3 rounded-(--r-14) border border-solid bg-surface-card px-5 py-4 @max-[840px]/pane:p-3",
+        highlight ? "border-gold" : "border-line-section",
       )}
     >
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 @max-[840px]/pane:gap-x-3">
         <Poster title={entry.title} posterKey={entry.posterKey} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
             <EntryTitle entry={entry} />
-            <span className="shrink-0 text-(length:--fs-12) text-text-muted">
+            <span className="max-w-full text-(length:--fs-12) text-text-muted">
               {scopeText(entry)}
             </span>
           </div>
-          <p className="m-0 truncate text-(length:--fs-13) text-text-2 @max-[640px]/pane:whitespace-normal">
+          <p className="m-0 text-(length:--fs-13) text-text-2">
             {criteriaText(entry.criteria, format)}
           </p>
           {done || entry.held === null ? null : (
@@ -306,13 +324,24 @@ function EntryCard({ entry, now, fresh, editing, onEdit, highlight = false }: En
           )}
           <p
             data-testid="wish-status"
-            className={`m-0 flex items-center gap-1.5 text-(length:--fs-12) ${done ? "text-ok" : "text-text-muted"}`}
+            className={cx(
+              "m-0 flex items-center gap-1.5 text-(length:--fs-12)",
+              done
+                ? "text-ok"
+                : matches.length
+                  ? "font-(weight:--fw-600) text-text"
+                  : "text-text-2",
+            )}
           >
-            {done ? <Icon icon={Check} size={14} /> : null}
+            <Icon
+              icon={done ? CircleCheck : matches.length ? ListChecks : Clock3}
+              size={14}
+              className="shrink-0"
+            />
             {status}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 @max-[640px]/pane:basis-full">
           {done ? (
             <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => void keepLooking()}>
               {t("wishlist.keepLooking")}
@@ -322,7 +351,6 @@ function EntryCard({ entry, now, fresh, editing, onEdit, highlight = false }: En
               aria-label={t("wishlist.searchNow")}
               title={t("wishlist.searchNow")}
               icon={Search}
-              size="sm"
               onClick={searchNow}
             />
           )}
@@ -330,14 +358,13 @@ function EntryCard({ entry, now, fresh, editing, onEdit, highlight = false }: En
             aria-label={t("wishlist.edit")}
             title={t("wishlist.edit")}
             icon={Pencil}
-            size="sm"
+            pressed={editing}
             onClick={() => onEdit(!editing)}
           />
           <IconButton
             aria-label={t("wishlist.remove")}
             title={t("wishlist.remove")}
             icon={Trash2}
-            size="sm"
             onClick={() => void remove()}
           />
         </div>
@@ -360,7 +387,7 @@ function EntryCard({ entry, now, fresh, editing, onEdit, highlight = false }: En
       {shown.length === 0 ? null : (
         <ul
           aria-label={t("wishlist.matchesLabel", { title: titleName(entry) })}
-          className="m-0 flex list-none flex-col gap-0.5 border-t border-solid border-line-section p-0 pt-2"
+          className="m-0 flex list-none flex-col divide-y divide-line-row border-t border-solid border-line-section p-0 pt-1"
         >
           {shown.map((found) => (
             <MatchRow
@@ -589,7 +616,7 @@ function WishlistContent() {
         {ordered.active.map(card)}
         {ordered.done.length === 0 ? null : (
           <>
-            <SectionLabel as="h2" className="mt-3">
+            <SectionLabel as="h2" className="mt-3 mb-0">
               {t("wishlist.done")}
             </SectionLabel>
             {ordered.done.map(card)}
@@ -603,44 +630,43 @@ function WishlistContent() {
     <section
       aria-label={t("wishlist.region")}
       data-testid="wishlist-page"
-      className="relative flex h-full min-h-0 flex-col"
+      className="tr-workspace relative flex h-full min-h-0 flex-col"
     >
       <h1 className="sr-only">{t("wishlist.region")}</h1>
-      <div className="relative flex shrink-0 flex-wrap items-center gap-3 px-6 pt-4 pb-3 @max-[640px]/pane:px-4">
-        <span
-          aria-hidden="true"
-          className="absolute right-0 bottom-0 left-0 h-px bg-line-section"
-        />
+      <div className="tr-heading shrink-0">
         <TorrentsViewSwitch value="wishlist" />
-        <span className="grow" />
-        {latest === null ? null : (
-          <span
-            aria-live="polite"
-            className="text-(length:--fs-12) whitespace-nowrap text-text-muted"
-          >
-            {checking ? t("wishlist.checking") : checkedText(latest, now)}
-          </span>
-        )}
-        <Button
-          size="sm"
-          icon={RefreshCw}
-          disabled={checking || !checkable}
-          onClick={() => void checkNow()}
-        >
-          {checking ? t("wishlist.checking") : t("wishlist.checkNow")}
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          icon={Plus}
-          disabled={picking || add !== null}
-          onClick={() => setPicking(true)}
-        >
-          {t("wishlist.addButton")}
-        </Button>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3 @max-[640px]/pane:gap-2">
+          {latest === null ? null : (
+            <span
+              aria-live="polite"
+              className="text-(length:--fs-12) whitespace-nowrap text-text-muted @max-[640px]/pane:mr-auto"
+            >
+              {checking ? t("wishlist.checking") : checkedText(latest, now)}
+            </span>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              className="min-h-(--h-search)"
+              icon={RefreshCw}
+              disabled={checking || !checkable}
+              onClick={() => void checkNow()}
+            >
+              {checking ? t("wishlist.checking") : t("wishlist.checkNow")}
+            </Button>
+            <Button
+              className="min-h-(--h-search)"
+              variant="primary"
+              icon={Plus}
+              disabled={picking || add !== null}
+              onClick={() => setPicking(true)}
+            >
+              {t("wishlist.addButton")}
+            </Button>
+          </div>
+        </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-6 py-4 @max-[640px]/pane:px-4">
-        <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-(--tr-inset) py-6 @max-[640px]/pane:py-3">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 @max-[640px]/pane:gap-2">
           {add === null && picking ? (
             <section
               aria-label={t("wishlist.edit.addRegion")}
@@ -671,7 +697,7 @@ function WishlistContent() {
           {body}
         </div>
       </div>
-      <p className="m-0 shrink-0 border-t border-solid border-line-section px-6 py-1.5 text-(length:--fs-12) text-text-muted @max-[640px]/pane:px-4">
+      <p className="mx-(--tr-inset) my-0 shrink-0 border-t border-solid border-line-section py-2 text-(length:--fs-12) text-text-muted">
         {t("wishlist.foot")}
       </p>
     </section>

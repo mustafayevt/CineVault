@@ -61,6 +61,8 @@ pub(crate) struct Ext {
     pub show_links: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing_movies: Vec<MissingMovie>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upcoming_movies: Option<Vec<MissingMovie>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub episode_groups: Vec<EpisodeGroup>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

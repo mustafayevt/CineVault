@@ -1,4 +1,12 @@
-import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useMemo, useState } from "react";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +116,36 @@ afterAll(() => {
 });
 beforeEach(() => {
   window.localStorage.clear();
+});
+
+describe("shared table density and focus", () => {
+  it("follows the touch row token without losing the current item", async () => {
+    const root = document.documentElement;
+    const styles = document.createElement("style");
+    styles.textContent = ':root[data-touch="true"] {--h-row: 48px; --h-thead: 36px;}';
+    document.head.appendChild(styles);
+    try {
+      render(<Harness rows={moviesOf(20)} />);
+      const grid = screen.getByRole("grid");
+      expect(rowOf("Movie 1")).toHaveStyle({ height: "34px" });
+      grid.focus();
+      fireEvent.keyDown(grid, { key: "ArrowDown" });
+      await act(async () => {
+        root.dataset.touch = "true";
+      });
+      await waitFor(() => expect(rowOf("Movie 1")).toHaveStyle({ height: "48px" }));
+      expect(rowOf("Movie 2").style.transform).toBe("translateY(48px)");
+      expect(grid).toHaveFocus();
+      expect(selectedTitles()).toEqual(["Movie 1"]);
+      await act(async () => {
+        delete root.dataset.touch;
+      });
+      await waitFor(() => expect(rowOf("Movie 1")).toHaveStyle({ height: "34px" }));
+    } finally {
+      delete root.dataset.touch;
+      styles.remove();
+    }
+  });
 });
 
 describe("useListSelection by pointer", () => {

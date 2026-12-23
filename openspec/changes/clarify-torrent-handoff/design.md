@@ -1,0 +1,1 @@
+Track pending handoffs in memory per backend. Compare magnet hashes when available and otherwise the exact URL. Clear a failed attempt immediately. Suppress another success for two seconds. Reject unexpected web link protocols and credentials. Never mark a Wishlist result as sent based only on a browser opening a link.

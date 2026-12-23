@@ -136,6 +136,12 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::jobs_ipc::subscribe_job_progress,
             crate::jobs_ipc::cancel_job,
             crate::notices_ipc::subscribe_notices,
+            crate::backup_ipc::manage_backups,
+            crate::subtitles_ipc::subtitles_configured,
+            crate::subtitles_ipc::configure_subtitles,
+            crate::subtitles_ipc::subtitle_target,
+            crate::subtitles_ipc::search_subtitles,
+            crate::subtitles_ipc::download_subtitle,
             crate::settings_ipc::get_settings,
             crate::settings_ipc::set_setting,
             crate::settings_ipc::reset_settings,
@@ -196,7 +202,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::updates_ipc::update_blocking_jobs,
             crate::library_ipc::list_library_window,
             crate::library_ipc::list_library_rows,
+            crate::library_ipc::list_library_index,
             crate::library_ipc::library_counts,
+            crate::library_ipc::library_gaps,
             crate::library_ipc::library_source_groups,
             crate::library_ipc::library_size_total,
             crate::library_ipc::library_filter_catalogue,
@@ -324,6 +332,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::tv_detail_ipc::set_episodes_watched,
             crate::edit_ipc::get_item_edit,
             crate::edit_ipc::save_item_edit,
+            crate::edit_ipc::save_episode_edit,
+            crate::edit_ipc::save_episode_edits,
+            crate::episode_scrape_ipc::preview_episode_edit,
             crate::edit_ipc::set_field_lock,
             crate::edit_ipc::set_item_lock,
             crate::edit_ipc::set_title_choice,
@@ -381,13 +392,29 @@ mod tests {
             .export(typescript(), &scratch)
             .expect("export bindings to scratch");
         let fresh = std::fs::read_to_string(&scratch).expect("read fresh bindings");
-        let _ = std::fs::remove_file(&scratch);
         let committed = std::fs::read_to_string(&path).expect("ui/src/bindings.ts must exist");
-        assert_eq!(
-            fresh.replace("\r\n", "\n"),
-            committed.replace("\r\n", "\n"),
-            "ui/src/bindings.ts is stale"
-        );
+        if fresh.replace("\r\n", "\n") != committed.replace("\r\n", "\n") {
+            // An assertion dumping two complete generated files can obscure the actual
+            // difference in CI. Git is optional for contributors using a source archive.
+            let diff = std::process::Command::new("git")
+                .args([
+                    "diff",
+                    "--no-index",
+                    "--no-color",
+                    "--unified=1",
+                    "--ignore-cr-at-eol",
+                ])
+                .arg(&path)
+                .arg(&scratch)
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+                .unwrap_or_default();
+            let _ = std::fs::remove_file(&scratch);
+            panic!(
+                "ui/src/bindings.ts is stale. Run the test with CINEVAULT_UPDATE_BINDINGS=1.\n{diff}"
+            );
+        }
+        let _ = std::fs::remove_file(&scratch);
     }
 
     /// External links (`target="_blank"` anchors) open through the opener plugin's `open_url`.

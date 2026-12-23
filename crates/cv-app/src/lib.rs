@@ -54,6 +54,7 @@ pub mod server_secrets;
 pub mod services;
 pub mod settings;
 pub mod step_outcomes;
+pub mod subtitles;
 pub mod title_guard;
 pub mod tools;
 pub mod torrent_settings;

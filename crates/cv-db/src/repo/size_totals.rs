@@ -29,12 +29,13 @@ const fn path_key() -> &'static str {
 /// SQL for the bytes counted for the item row `owner` (a column such as `item.id`): the distinct
 /// files of the item and of its direct children (the episodes of a show, the movies of a set)
 /// whose own row is online.
+/// Restrict the media index by ID. An OR across the two tables scans all media for every title.
 pub(crate) fn counted_size_sql(owner: &str) -> String {
     format!(
         "(SELECT COALESCE(SUM(f.size), 0) FROM ( \
              SELECT MAX(m.size_bytes) AS size FROM media_file m \
              JOIN item mi ON mi.id = m.item_id \
-             WHERE (m.item_id = {owner} OR mi.parent_id = {owner}) \
+             WHERE m.item_id IN (SELECT {owner} UNION ALL SELECT child.id FROM item child WHERE child.parent_id = {owner}) \
                AND mi.availability = 'online' \
              GROUP BY {key}) f)",
         key = path_key()
@@ -50,7 +51,7 @@ pub(crate) fn recorded_size_sql(owner: &str) -> (String, String) {
             "(SELECT {select} FROM ( \
                  SELECT MAX(m.size_bytes) AS size FROM media_file m \
                  JOIN item mi ON mi.id = m.item_id \
-                 WHERE (m.item_id = {owner} OR mi.parent_id = {owner}) \
+                 WHERE m.item_id IN (SELECT {owner} UNION ALL SELECT child.id FROM item child WHERE child.parent_id = {owner}) \
                  GROUP BY {key}) f)",
             key = path_key()
         )

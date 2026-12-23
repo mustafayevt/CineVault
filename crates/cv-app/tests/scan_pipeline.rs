@@ -992,3 +992,62 @@ async fn an_update_clears_the_new_flags_first_only_when_the_setting_is_on() {
     assert_eq!(new_count(&services), 1);
     services.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_targeted_scan_only_reads_pending_media_in_its_scope() {
+    let temp = TempDir::new().unwrap();
+    let services = boot(temp.path());
+    turn_off_startup_features(&services);
+    let movies = temp.path().join("movies");
+    let archive = temp.path().join("archive");
+    put(&movies.join("Alien (1979)/Alien.mkv"), "alien");
+    put(&movies.join("Heat (1995)/Heat.mkv"), "heat");
+    put(&archive.join("Ronin (1998)/Ronin.mkv"), "ronin");
+    let source = add_source(&services, SourceKind::Movie, &movies);
+    add_source(&services, SourceKind::Movie, &archive);
+    let scan = services.scan();
+    scan.rescan_all().unwrap().handle.job.wait().await;
+    scan.media_info_idle().await;
+    let waiting = || {
+        services
+            .db()
+            .read(|c| pending_media_info(c, usize::MAX))
+            .unwrap()
+    };
+    assert_eq!(waiting().len(), 3);
+    let alien = waiting()
+        .into_iter()
+        .find(|m| m.title == "Alien")
+        .unwrap()
+        .item_id;
+    let reads = Arc::new(AtomicUsize::new(0));
+    scan.set_media_reader(fake_source(&reads));
+
+    scan.rescan_title(alien)
+        .unwrap()
+        .unwrap()
+        .handle
+        .job
+        .wait()
+        .await;
+    scan.media_info_idle().await;
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert!(waiting().iter().all(|m| m.item_id != alien));
+
+    scan.scan_folder(source)
+        .unwrap()
+        .unwrap()
+        .handle
+        .job
+        .wait()
+        .await;
+    scan.media_info_idle().await;
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    assert_eq!(waiting()[0].title, "Ronin");
+
+    scan.request_media_info();
+    scan.media_info_idle().await;
+    assert_eq!(reads.load(Ordering::SeqCst), 3);
+    assert!(waiting().is_empty());
+    services.shutdown();
+}

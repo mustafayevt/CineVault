@@ -1,3 +1,4 @@
+import { useTouchTargets } from "../shell/useCompactLayout";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { OrganizeProfileDto } from "../../bindings";
@@ -85,6 +86,7 @@ interface OnboardingPageProps {
  * download of the tools. Nothing is renamed, moved or deleted by any of it.
  */
 export function OnboardingPage({ onFinished, windowApi }: OnboardingPageProps) {
+  useTouchTargets();
   useAppearance();
   useLocaleSettings();
   const platform = useMemo(() => detectPlatform(), []);

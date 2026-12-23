@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { useProviderStream } from "../workspaces/useProviderStream";
 import type { ProviderStatus } from "../workspaces/providerEvents";
+import { observedReleaseTransport } from "./sourceContacts";
 import { currentTorrentBackend } from "./torrentBackend";
 import type {
   ReleaseSearchTarget,
@@ -58,7 +59,7 @@ export function useReleaseSearch(target: ReleaseSearchTarget | null): ReleaseSea
   // One transport per search, so its start reply is filed under the search it belongs to.
   const transport = useMemo(
     () =>
-      currentTorrentBackend().releaseTransport((start: SearchStart) =>
+      observedReleaseTransport(currentTorrentBackend(), (start: SearchStart) =>
         setStarted({ key, sources: start.sources }),
       ),
     [key],

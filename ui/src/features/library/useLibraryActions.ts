@@ -65,7 +65,10 @@ function namesOf(targets: readonly TitleTarget[]): { id: string; title: string }
  * menu and More all render, so their names and order cannot drift. Actions that work on one title
  * say "Select one title" when several are selected.
  */
-export function useLibraryActions(targets: readonly TitleTarget[]): TitleActionSet {
+export function useLibraryActions(
+  targets: readonly TitleTarget[],
+  waiting = false,
+): TitleActionSet {
   const navigate = useNavigate();
   const [first] = targets;
   const openFolder = useOpenFolder(first?.title ?? "");
@@ -192,6 +195,7 @@ export function useLibraryActions(targets: readonly TitleTarget[]): TitleActionS
           short: compare ? t("copies.act.compare", { count: copies }) : shortLabel(id),
           label: compare ? t("copies.act.compare", { count: copies }) : fullLabel(id, count),
           ...run[id],
+          ...(waiting ? { disabledReason: t("library.list.waiting") } : {}),
           ...((compare && copies === 0) ||
           // "Metadata only" never renames or moves files, so neither is offered.
           (metadataOnly && (id === "rename" || id === "move"))
@@ -201,5 +205,5 @@ export function useLibraryActions(targets: readonly TitleTarget[]): TitleActionS
       ];
     });
     return Object.fromEntries(entries) as TitleActionSet;
-  }, [targets, first, navigate, openFolder, metadataOnly]);
+  }, [targets, first, navigate, openFolder, metadataOnly, waiting]);
 }

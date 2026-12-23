@@ -49,14 +49,40 @@ fn to_u64(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
+/// Match path components using the platform's case and separator rules, including non-ASCII names.
+pub(crate) fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    conn.create_scalar_function(
+        "cv_in_scan_folder",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            Ok(cv_fs::paths::is_within_with(
+                ctx.get::<String>(0)?.trim(),
+                ctx.get::<String>(1)?.trim(),
+                cv_fs::paths::CASE_SENSITIVE,
+            ))
+        },
+    )
+}
+
 /// Lists the fingerprints recorded under a data-source root.
 pub fn list_fingerprints(conn: &Connection, data_source: &str) -> DbResult<Vec<Fingerprint>> {
+    list_fingerprints_in(conn, data_source, None)
+}
+
+/// A folder scan only needs fingerprints under its own folder.
+pub fn list_fingerprints_in(
+    conn: &Connection,
+    data_source: &str,
+    folder: Option<&str>,
+) -> DbResult<Vec<Fingerprint>> {
     let mut stmt = conn.prepare_cached(
         "SELECT path, size_bytes, modified_ms, file_id FROM fingerprint \
-         WHERE data_source = ?1 COLLATE NOCASE ORDER BY path",
+         WHERE data_source = ?1 COLLATE NOCASE AND (?2 IS NULL OR cv_in_scan_folder(path, ?2)) ORDER BY path",
     )?;
     let rows = stmt
-        .query_map([data_source], |r| {
+        .query_map(params![data_source, folder], |r| {
             Ok(Fingerprint {
                 path: r.get(0)?,
                 size_bytes: to_u64(r.get(1)?),
@@ -154,18 +180,48 @@ pub struct StoredItem {
 /// Reads the movies, shows, seasons and episodes stored under a data-source root, with their
 /// files.
 pub fn library_snapshot(conn: &Connection, data_source: &str) -> DbResult<Vec<StoredItem>> {
+    library_snapshot_in(conn, data_source, None)
+}
+
+/// Load the titles below a folder, including their seasons and episodes even when a child's
+/// own path is empty. Restrict both queries before loading the file lists.
+pub fn library_snapshot_in(
+    conn: &Connection,
+    data_source: &str,
+    folder: Option<&str>,
+) -> DbResult<Vec<StoredItem>> {
+    let top = if let Some(folder) = folder {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id FROM item WHERE data_source = ?1 COLLATE NOCASE \
+             AND kind IN ('movie','show') AND cv_in_scan_folder(path, ?2)",
+        )?;
+        let ids = stmt
+            .query_map(params![data_source, folder], |r| r.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Some(serde_json::to_string(&ids)?)
+    } else {
+        None
+    };
+    let scope = if top.is_some() {
+        "AND (i.id IN (SELECT value FROM json_each(?2)) OR i.parent_id IN (SELECT value FROM json_each(?2)))"
+    } else {
+        "AND ?2 IS NULL"
+    };
     let mut items: Vec<StoredItem> = Vec::new();
     let mut index: HashMap<i64, usize> = HashMap::new();
     {
-        let mut stmt = conn.prepare_cached(
+        let mut stmt = conn.prepare_cached(&format!(
             "SELECT i.id, i.kind, i.parent_id, i.path, i.title, i.year, i.multi_movie_dir, \
                     i.availability, i.season_number, n.season, n.episode \
              FROM item i LEFT JOIN episode_number n \
                  ON n.item_id = i.id AND n.ordering = 'aired' AND n.group_name = '' \
              WHERE i.data_source = ?1 COLLATE NOCASE \
-               AND i.kind IN ('movie', 'show', 'season', 'episode') ORDER BY i.id",
-        )?;
-        let mut rows = stmt.query([data_source])?;
+               AND i.kind IN ('movie', 'show', 'season', 'episode') {scope} ORDER BY i.id",
+        ))?;
+        let mut rows = stmt.query(params![data_source, top])?;
         while let Some(r) = rows.next()? {
             let id: i64 = r.get(0)?;
             let kind: String = r.get(1)?;
@@ -195,15 +251,15 @@ pub fn library_snapshot(conn: &Connection, data_source: &str) -> DbResult<Vec<St
             });
         }
     }
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT m.item_id, m.kind, m.directory, m.filename, m.size_bytes, m.modified_ms, \
                 m.container_format <> '' \
          FROM media_file m JOIN item i ON i.id = m.item_id \
          WHERE i.data_source = ?1 COLLATE NOCASE \
            AND i.kind IN ('movie', 'show', 'season', 'episode') \
-         ORDER BY m.item_id, m.position, m.id",
-    )?;
-    let mut rows = stmt.query([data_source])?;
+         {scope} ORDER BY m.item_id, m.position, m.id",
+    ))?;
+    let mut rows = stmt.query(params![data_source, top])?;
     while let Some(r) = rows.next()? {
         let item_id: i64 = r.get(0)?;
         let kind: String = r.get(1)?;

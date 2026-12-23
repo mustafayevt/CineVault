@@ -10,10 +10,10 @@ import { ProgressBar } from "../../components/ProgressBar";
 import { QualityBadge } from "../../components/QualityBadge";
 import { SelectionBar } from "../../components/SelectionBar";
 import type { SelectionBarAction } from "../../components/SelectionBar";
-import { Skeleton } from "../../components/Skeleton";
 import { Table } from "../../components/Table";
 import type { TableColumn, TableSort } from "../../components/Table";
 import { useListSelection } from "../../components/useListSelection";
+import { WorkspaceLoading, WorkspaceToolbar } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { usePaneWidth } from "../../lib/usePaneWidth";
@@ -273,11 +273,7 @@ export function DriveTitles({ drive }: { drive: Drive }) {
 
   return (
     <div ref={frame} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="relative flex h-12 shrink-0 items-center gap-2.5 px-6 @max-[640px]/pane:px-4">
-        <span
-          aria-hidden="true"
-          className="absolute right-0 bottom-0 left-0 h-px bg-line-section"
-        />
+      <WorkspaceToolbar>
         <h2 className="m-0 text-(length:--fs-14) font-(weight:--fw-700) whitespace-nowrap">
           {heading.name}
         </h2>
@@ -330,13 +326,9 @@ export function DriveTitles({ drive }: { drive: Drive }) {
             ))}
           </MenuRadioGroup>
         </Menu>
-      </div>
+      </WorkspaceToolbar>
       {loaded.isPending && drive.folders.length > 0 ? (
-        <div aria-busy="true" className="flex flex-col px-6 pt-2">
-          {[0, 1, 2, 3, 4, 5].map((n) => (
-            <Skeleton key={n} shape="row" />
-          ))}
-        </div>
+        <WorkspaceLoading label={t("drivesPage.titles.table", { name: heading.name })} rows={6} />
       ) : (
         <Table
           aria-label={t("drivesPage.titles.table", { name: heading.name })}

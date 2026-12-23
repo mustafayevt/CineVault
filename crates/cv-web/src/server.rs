@@ -65,6 +65,7 @@ pub(crate) fn router(state: WebState) -> Router {
         )
         .route("/api/stream", get(stream))
         .route("/img/{key}/{size}", get(image))
+        .route("/api/media/{item}", get(playlist))
         .route("/api/media/{item}/{part}", get(media).post(media_download))
         .route("/api/fs/list", get(fs_list))
         .route("/api/fs/mkdir", post(fs_mkdir))
@@ -80,7 +81,7 @@ pub(crate) fn router(state: WebState) -> Router {
 
 /// No other site may show a CineVault page in a frame: every response says so, the refusals of
 /// the home-network guard included. A handler's own policy already carries `frame-ancestors`.
-async fn no_framing(mut response: Response) -> Response {
+pub(crate) async fn no_framing(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
@@ -138,7 +139,30 @@ pub(crate) fn wire(state: &WebState) -> tokio::task::JoinHandle<()> {
     })
 }
 
+pub(crate) fn unavailable(reason: &'static str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "status": "unavailable", "reason": reason })),
+    )
+        .into_response()
+}
+
 async fn health(State(state): State<WebState>) -> Response {
+    // A pooled SQLite connection can outlive the file on disk. Check both without disclosing
+    // the library path or database errors to an unsigned caller.
+    let db = Arc::clone(state.services.db());
+    if !tokio::task::spawn_blocking(move || db.path().is_file() && db.schema_version().is_ok())
+        .await
+        .unwrap_or(false)
+    {
+        return unavailable("Library unreadable");
+    }
+    if matches!(&state.ui, UiAssets::Folder(_))
+        && read_ui_file(&state.ui, "index.html").await.is_none()
+    {
+        return unavailable("Interface unavailable");
+    }
     Json(json!({
         "status": "ok",
         "keys": if state.keys_locked { "locked" } else { "configured" }
@@ -1206,6 +1230,48 @@ async fn fs_mkdir(
     }
 }
 
+/// Give the browser the number of parts, never file-system paths. Each part still goes through
+/// the session, path and range checks when the player requests its bytes.
+async fn playlist(
+    State(state): State<WebState>,
+    UrlPath(item): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if session_of(&state, &headers).is_none() {
+        return signed_out();
+    }
+    let Some(playlist) = video_files(&state, &item).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut formats = Vec::with_capacity(playlist.files.len());
+    for path in &playlist.files {
+        let file = playlist.metadata.iter().find(|file| file.path() == *path);
+        let Some(path) = library_video(&state, path).await else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if !tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|file| file.is_file() && file.len() > 0)
+        {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        // Native track indexes are browser-specific. Only report the recorded formats and
+        // counts, never a guessed mapping of MediaInfo indexes to browser controls.
+        formats.push(json!({
+            "mime": media_type(&path),
+            "video": file.map_or("", |f| f.video_codec.as_str()),
+            "codecId": file.map_or("", |f| f.codec_id.as_str()),
+            "audio": file.into_iter().flat_map(|f| &f.audio_streams).map(|s| &s.codec).collect::<Vec<_>>(),
+            "subtitles": file.map_or(0, |f| f.subtitles.len()),
+        }));
+    }
+    (
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(json!({"title": playlist.title, "parts": playlist.files.len(), "formats": formats})),
+    )
+        .into_response()
+}
+
 /// Plays a title in the browser: the file streams inline, so a `<video>` element can seek.
 async fn media(
     State(state): State<WebState>,
@@ -1235,23 +1301,15 @@ async fn serve_media(
     let Some((session_id, _)) = session_of(state, headers) else {
         return signed_out();
     };
-    let Ok(id) = parse_id(item) else {
+    let Some(playlist) = video_files(state, item).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let files = match video_files(state, id).await {
-        Ok(files) => files,
-        Err(_) => return StatusCode::NOT_FOUND.into_response(),
-    };
-    let Some(path) = files.get(part as usize) else {
+    let Some(path) = playlist.files.get(part as usize) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let path = PathBuf::from(path);
-    let Ok(canonical) = tokio::fs::canonicalize(&path).await else {
+    let Some(canonical) = library_video(state, path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if !inside_library(state, &canonical).await {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let Ok(mut file) = tokio::fs::File::open(&canonical).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -1259,7 +1317,7 @@ async fn serve_media(
         return StatusCode::NOT_FOUND.into_response();
     };
     let total = metadata.len();
-    if total == 0 {
+    if !metadata.is_file() || total == 0 {
         return StatusCode::NOT_FOUND.into_response();
     }
     let asked = headers
@@ -1373,33 +1431,39 @@ fn media_type(path: &Path) -> &'static str {
     }
 }
 
-async fn video_files(state: &WebState, id: cv_domain::ItemId) -> Result<Vec<String>, Value> {
+struct Playlist {
+    title: String,
+    metadata: Vec<cv_domain::MediaFile>,
+    files: Vec<PathBuf>,
+}
+
+/// Use the desktop player's part numbers, filename fallback and disc index selection. Never
+/// launch a player on the server. A media request resolves the list again in case of a rename.
+async fn video_files(state: &WebState, item: &str) -> Option<Playlist> {
+    use cv_app::playback::{play_input, player::PlayInput};
+    let id = parse_id(item).ok()?;
     let db = Arc::clone(state.services.db());
     tokio::task::spawn_blocking(move || {
-        db.read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT directory, filename FROM media_file WHERE item_id = ?1 AND kind = 'video' \
-                 ORDER BY position, id",
-            )?;
-            let rows = statement.query_map([id.0], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            let mut files = Vec::new();
-            for row in rows {
-                let (directory, filename) = row?;
-                files.push(
-                    std::path::Path::new(&directory)
-                        .join(&filename)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-            }
-            Ok(files)
+        let item = db
+            .read(|conn| cv_db::repo::items::get_item(conn, id))
+            .ok()??;
+        let files = match play_input(&item, &Path::exists).ok()? {
+            PlayInput::Files(files) => files,
+            PlayInput::Disc { entry, .. } => vec![entry?],
+        };
+        Some(Playlist {
+            title: item.core.title,
+            metadata: item.core.media_files,
+            files,
         })
     })
     .await
-    .map_err(|error| json!({ "code": "storage", "message": error.to_string() }))?
-    .map_err(|error| json!({ "code": "storage", "message": error.to_string() }))
+    .ok()?
+}
+
+async fn library_video(state: &WebState, path: &Path) -> Option<PathBuf> {
+    let canonical = tokio::fs::canonicalize(path).await.ok()?;
+    inside_library(state, &canonical).await.then_some(canonical)
 }
 
 async fn inside_library(state: &WebState, path: &Path) -> bool {
@@ -1558,6 +1622,24 @@ const SERVICE_WORKER: &str = "sw.js";
 /// The page the service worker shows when the server does not answer.
 const OFFLINE_PAGE: &str = "offline.html";
 
+/// Hash the build's public asset references before injecting any session-specific script.
+/// The desktop resolver can add a new nonce on each request, so never hash the entire document.
+fn build_id(index: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(env!("CARGO_PKG_VERSION"));
+    for path in String::from_utf8_lossy(index).split(['"', '\'']) {
+        if path.starts_with("/assets/") {
+            digest.update(path);
+        }
+    }
+    digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 async fn static_file(State(state): State<WebState>, uri: Uri, headers: HeaderMap) -> Response {
     let requested = uri.path().trim_start_matches('/');
     // Nothing but a plain relative path may reach the file system. `..`, an absolute path and a
@@ -1598,13 +1680,30 @@ async fn static_file(State(state): State<WebState>, uri: Uri, headers: HeaderMap
     let Some((mut body, mime, is_index)) = read_ui_file(&state.ui, requested).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    // A deep link may fall back to the browser shell. A missing bundle or install file
+    // must never turn into a successful HTML response that the browser caches as an asset.
+    if is_asset && is_index {
+        return (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")]).into_response();
+    }
+    let mut worker_build = None;
+    if requested == SERVICE_WORKER {
+        let Some((index, _, true)) = read_ui_file(&state.ui, "index.html").await else {
+            return unavailable("Interface unavailable");
+        };
+        let build = build_id(&index);
+        let mut script = format!("self.__CINEVAULT_BUILD__=\"{build}\";\n").into_bytes();
+        script.extend_from_slice(&body);
+        body = script;
+        worker_build = Some(build);
+    }
     if is_index {
+        let build = build_id(&body);
         let csrf = session
             .as_ref()
             .map(|(_, session)| session.csrf.as_str())
             .unwrap_or("");
         let marker = format!(
-            "{install}<script>window.__CINEVAULT_TRANSPORT__=\"server\";window.__CINEVAULT_CSRF__=\"{csrf}\";</script>",
+            "{install}<script>window.__CINEVAULT_BUILD__=\"{build}\";window.__CINEVAULT_TRANSPORT__=\"server\";window.__CINEVAULT_CSRF__=\"{csrf}\";</script>",
             install = auth::INSTALL_HEAD,
         );
         let text = String::from_utf8_lossy(&body).replace("</head>", &format!("{marker}</head>"));
@@ -1631,6 +1730,9 @@ async fn static_file(State(state): State<WebState>, uri: Uri, headers: HeaderMap
         body,
     )
         .into_response();
+    if let Some(build) = worker_build.and_then(|build| HeaderValue::from_str(&build).ok()) {
+        response.headers_mut().insert("x-cinevault-build", build);
+    }
     if let Ok(value) = HeaderValue::from_str(&mime) {
         response.headers_mut().insert(header::CONTENT_TYPE, value);
     }

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Copy, TriangleAlert, Wrench, X } from "lucide-react";
 
+import { LibraryHealth } from "./LibraryHealth";
+import { AdvancedFilters } from "./AdvancedFilters";
 import { Chip } from "../../components/Chip";
 import {
   Menu,
@@ -16,7 +18,7 @@ import { cx } from "../../lib/cx";
 import { useLifecycleCounts } from "../lifecycle/useLifecycleCounts";
 import { currentLibraryBackend } from "./libraryBackend";
 import type { LibraryKind, LibraryQuery } from "./libraryBackend";
-import { FIX_FACETS } from "./libraryStore";
+import { FIX_FACETS, problemChips } from "./libraryStore";
 import type {
   FixChoice,
   LibraryFilters,
@@ -123,7 +125,7 @@ interface LibraryFilterRowProps {
 /**
  * The filter row: the stage chips All, New, Scraped and Renamed with
  * their counts, then the Drive, Quality, Problems and Needs fixing dropdown chips, the typed search as a chip,
- * and at the right the count and size of what is listed. 42px high on the 24px content inset, chips
+ * and at the right the count and size of what is listed. On the 24px content inset, chips
  * 24px. On a tablet or a phone the chips scroll sideways inside their own row, out to the pane's
  * edges, and on a phone the count and size go under them.
  */
@@ -155,8 +157,18 @@ export function LibraryFilterRow({
   });
   const folderList = (folders.data ?? []).filter((group) => group.label !== "");
 
-  const problemCount =
-    data === undefined ? undefined : data.not_matched + data.uncertain + data.missing;
+  const { data: problemCount } = useQuery({
+    queryKey: ["library", "problem-count", kind],
+    queryFn: async () => {
+      const result = await currentLibraryBackend().window(
+        { kind, filters: problemChips("all"), sort: [], search: "" },
+        0,
+        1,
+      );
+      return result.total;
+    },
+    staleTime: 30_000,
+  });
 
   const fixCounts = useFixCounts(countsQuery);
   const notScraped = filters.stage === "new";
@@ -180,19 +192,22 @@ export function LibraryFilterRow({
       role="group"
       aria-label={t("library.filters.label")}
       className={cx(
-        "flex h-[42px] shrink-0 items-center gap-1.5 px-6",
+        "flex h-14 shrink-0 items-center gap-1.5 px-6 @max-[640px]/pane:px-4",
         "@max-[640px]/pane:h-auto @max-[640px]/pane:flex-wrap @max-[640px]/pane:gap-y-0",
       )}
     >
       <div
         className={cx(
-          "flex min-w-0 flex-1 items-center gap-1.5 self-stretch",
+          "flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto [scrollbar-width:none]",
           // Sideways scrolling without a scrollbar: the chip cut at the edge says there is more.
           "@max-[860px]/pane:-ml-6 @max-[860px]/pane:overflow-x-auto @max-[860px]/pane:pr-2 @max-[860px]/pane:pl-6",
           "@max-[860px]/pane:[scrollbar-width:none] @max-[860px]/pane:[&::-webkit-scrollbar]:hidden",
-          "@max-[640px]/pane:-mr-6 @max-[640px]/pane:h-[42px] @max-[640px]/pane:basis-full @max-[640px]/pane:pr-6",
+          "@max-[640px]/pane:-mx-4 @max-[640px]/pane:h-[42px] @max-[640px]/pane:basis-full @max-[640px]/pane:px-4",
         )}
       >
+        <AdvancedFilters query={countsQuery} onApply={(groups) => onChange({ groups })} />
+        <LibraryHealth kind={kind} clearText={onClearText} />
+        <span aria-hidden="true" className="mx-1 h-[18px] w-px bg-line-section" />
         {STAGES.map((stage) => {
           const count = countOf(stage);
           return (
@@ -259,7 +274,7 @@ export function LibraryFilterRow({
               trailingIcon={ChevronDown}
               data-testid="problems-chip"
             >
-              {t("library.problems.chip", { count: problemCount ?? 0 })}
+              {t("library.problems.chip", { count: problemCount ?? "…" })}
             </Chip>
           }
         >

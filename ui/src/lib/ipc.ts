@@ -12,7 +12,9 @@
  * backends stay in use.
  */
 
-const CLIENT_KEY = "cinevault.server.client";
+// A duplicated tab inherits sessionStorage. A fresh id per page keeps its job callbacks and
+// event stream separate, and the same id is reused for every reconnect of this page.
+const pageClient = isServerMode() ? randomId() : null;
 
 type Callback = (payload: unknown) => void;
 
@@ -33,28 +35,17 @@ function randomId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function clientId(): string {
-  const stored = sessionStorage.getItem(CLIENT_KEY);
-  if (stored !== null) return stored;
-  const id = randomId();
-  sessionStorage.setItem(CLIENT_KEY, id);
-  return id;
-}
-
 function csrfToken(): string {
   const value = (window as unknown as Record<string, unknown>).__CINEVAULT_CSRF__;
   return typeof value === "string" ? value : "";
 }
 
-function install(): void {
+function install(client: string): void {
   const callbacks = new Map<number, Callback>();
   let nextCallbackId = 1;
 
   const eventListeners = new Map<string, Map<number, number>>();
   let nextEventId = 1;
-
-  const client = clientId();
-  let source: EventSource | null = null;
 
   const dispatch = (message: ServerMessage): void => {
     switch (message.kind) {
@@ -82,8 +73,16 @@ function install(): void {
     }
   };
 
-  const connect = (): void => {
-    source = new EventSource(`/api/stream?client=${encodeURIComponent(client)}`);
+  const connect = (replacement = false): void => {
+    const source = new EventSource(`/api/stream?client=${encodeURIComponent(client)}`);
+    if (replacement) {
+      // A new EventSource loses Last-Event-ID. Request a fresh snapshot once the
+      // server is ready. Later native reconnects on this source can replay normally.
+      source.onopen = () => {
+        source.onopen = null;
+        dispatch({ kind: "reset" });
+      };
+    }
     source.onmessage = (event) => {
       try {
         dispatch(JSON.parse(event.data) as ServerMessage);
@@ -93,8 +92,10 @@ function install(): void {
     };
     source.onerror = () => {
       // EventSource reconnects by itself unless it has given up; only recreate then.
-      if (source?.readyState === EventSource.CLOSED) {
-        window.setTimeout(connect, 3000);
+      if (source.readyState === EventSource.CLOSED) {
+        source.onerror = null;
+        source.onopen = null;
+        window.setTimeout(() => connect(true), 3000);
       }
     };
   };
@@ -175,9 +176,9 @@ function install(): void {
   connect();
 }
 
-if (isServerMode()) install();
+if (pageClient !== null) install(pageClient);
 
 /** The client id this page sends, or null outside the server. */
 export function serverClientId(): string | null {
-  return isServerMode() ? sessionStorage.getItem(CLIENT_KEY) : null;
+  return pageClient;
 }

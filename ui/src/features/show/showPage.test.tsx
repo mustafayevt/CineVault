@@ -1,3 +1,4 @@
+import { showMetaLine } from "../tv/tvFormat";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   RouterProvider,
@@ -12,8 +13,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { handleEscape } from "../shell/escStack";
 import { restoreLayout, stubLayout } from "../../test/layout";
+import { createSyntheticEditBackend } from "../edit/syntheticEdit";
 import { setTvBackend } from "../tv/tvBackend";
-import { SYNTHETIC_SHOW_ID, syntheticShowDetail } from "../tv/syntheticTv";
+import {
+  createSyntheticTvBackend,
+  SYNTHETIC_SHOW_ID,
+  syntheticShowDetail,
+} from "../tv/syntheticTv";
 import { ShowPage } from "./ShowPage";
 import { distinctSize, playEpisode, rowsOf, showProgress } from "./showModel";
 
@@ -57,6 +63,7 @@ describe("the show model", () => {
 
   it("counts what is on disk against what has aired, specials left out", () => {
     const progress = showProgress(detail);
+    expect(showMetaLine(detail)).toContain(String(progress.owned) + " episodes");
     expect(progress.owned).toBeGreaterThan(0);
     expect(progress.total).toBeGreaterThanOrEqual(progress.owned);
   });
@@ -83,6 +90,29 @@ describe("the show model", () => {
 });
 
 describe("the TV show page", () => {
+  it("keeps the show poster, ratings and facts over the original fading backdrop", async () => {
+    renderShow();
+    const show = syntheticShowDetail();
+    const poster = await screen.findByTestId("title-poster");
+    const header = poster.closest("header");
+    const band = header?.querySelector<HTMLElement>(".cv-title-backdrop");
+    expect(poster.style.getPropertyValue("--poster-w")).toBe("140px");
+    expect(band?.style.getPropertyValue("--backdrop-h")).toBe("340px");
+    expect(
+      band?.querySelector(".cv-title-backdrop-sharp > :first-child + .cv-title-backdrop-fade"),
+    ).toBeInTheDocument();
+    expect(header).toHaveTextContent(show.title);
+    expect(header?.querySelectorAll("li[data-source]")).toHaveLength(
+      show.ratings.filter((rating) => rating.value !== null).length,
+    );
+    const facts = screen.getByTestId("show-facts");
+    expect(header).toContainElement(facts);
+    expect(await within(facts).findByText("NFO")).toBeInTheDocument();
+    for (const label of ["Created by", "On disk", "Quality", "Folder"]) {
+      expect(within(facts).getByText(label)).toBeInTheDocument();
+    }
+  });
+
   it("has the same header actions as the Movie page", async () => {
     renderShow();
     const bar = await screen.findByRole("toolbar", { name: "Show actions" });
@@ -121,6 +151,30 @@ describe("the TV show page", () => {
     expect(router.state.location.searchStr).not.toContain("type=");
   });
 
+  it("shows the saved show tags above the season list, separate from episode tags", async () => {
+    const edits = createSyntheticEditBackend();
+    await edits.save({ kind: "show", id: SYNTHETIC_SHOW_ID }, [
+      {
+        key: "tags",
+        lock: "tags",
+        value: { type: "list", values: ["Office life", "Psychological thriller"] },
+      },
+    ]);
+    setTvBackend(createSyntheticTvBackend(edits));
+    renderShow();
+    const tags = await screen.findByRole("region", { name: "Tags" });
+    expect(
+      within(tags)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Office life", "Psychological thriller"]);
+    const season = document.querySelector("section[data-season]");
+    expect(season).toBeInTheDocument();
+    expect(
+      tags.compareDocumentPosition(season as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("shows the show facts and one section per season, specials last", async () => {
     renderShow();
     const facts = await screen.findByTestId("show-facts");
@@ -141,6 +195,11 @@ describe("the TV show page", () => {
     expect(await screen.findByTestId("episode-panel")).toBeInTheDocument();
     expect(first).toHaveAttribute("aria-expanded", "true");
     const panel = screen.getByTestId("episode-panel");
+    const tags = within(panel).getByRole("region", { name: "Tags" });
+    expect(tags).toHaveTextContent("Season premiere");
+    expect(tags).not.toHaveTextContent("Workplace");
+    expect(within(panel).getByRole("link", { name: "Episode details" })).toBeInTheDocument();
+    expect(within(panel).getByRole("link", { name: "Edit details" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Scrape episode" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: /All streams/ })).toBeInTheDocument();
 

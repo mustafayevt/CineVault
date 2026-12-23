@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { composite, contrastRatio, parseColor } from "../lib/contrast";
 import type { Rgba } from "../lib/contrast";
-import { themeColors } from "../test/tokenCss";
+import { PALETTES } from "../features/settings/palettes";
+import type { Palette } from "../features/settings/palettes";
+import { declarations, readStyle, readDesignTokens, themeColors } from "../test/tokenCss";
 import { CONTRAST_PAIRS, KNOWN_TOKEN_SHORTFALLS } from "./contrastPairs";
 import type { ContrastPair } from "./contrastPairs";
 
@@ -19,8 +21,23 @@ function resolveToken(colors: Record<string, string>, name: string, depth = 0): 
   return parseColor(value);
 }
 
-function ratioFor(pair: ContrastPair, theme: (typeof themes)[number]): number {
+function colorsOf(theme: (typeof themes)[number], palette: Palette) {
   const colors = themeColors(theme);
+  if (palette === "classic") return colors;
+  const overrides = declarations(
+    readStyle("tokens.css"),
+    `[data-theme="${theme}"][data-palette="${palette}"]`,
+  );
+  for (const [key, value] of overrides) colors[key.slice(2)] = value;
+  return colors;
+}
+
+function ratioFor(
+  pair: ContrastPair,
+  theme: (typeof themes)[number],
+  palette: Palette = "classic",
+): number {
+  const colors = colorsOf(theme, palette);
   let ground = resolveToken(colors, pair.ground);
   // Scrim sits on artwork; the worst case is a white poster underneath.
   if (pair.ground === "scrim") ground = composite(ground, { r: 255, g: 255, b: 255, a: 1 });
@@ -31,19 +48,27 @@ function ratioFor(pair: ContrastPair, theme: (typeof themes)[number]): number {
 }
 
 describe("WCAG 2.1 AA contrast of the design tokens", () => {
-  for (const theme of themes) {
-    describe(`${theme} theme`, () => {
-      for (const pair of CONTRAST_PAIRS) {
-        it(`${pair.usage} reaches ${pair.min}:1`, () => {
-          const ratio = ratioFor(pair, theme);
-          expect(
-            ratio,
-            `${pair.fg} on ${pair.soft ?? pair.ground}: ${ratio.toFixed(2)}`,
-          ).toBeGreaterThanOrEqual(pair.min);
-        });
-      }
-    });
-  }
+  for (const palette of PALETTES)
+    for (const theme of themes) {
+      describe(`${theme} theme, ${palette}`, () => {
+        if (palette !== "classic")
+          it("matches the palette in the design system", () => {
+            expect(colorsOf(theme, palette)).toEqual({
+              ...themeColors(theme),
+              ...readDesignTokens().palettes[palette][theme],
+            });
+          });
+        for (const pair of CONTRAST_PAIRS) {
+          it(`${pair.usage} reaches ${pair.min}:1`, () => {
+            const ratio = ratioFor(pair, theme, palette);
+            expect(
+              ratio,
+              `${pair.fg} on ${pair.soft ?? pair.ground}: ${ratio.toFixed(2)}`,
+            ).toBeGreaterThanOrEqual(pair.min);
+          });
+        }
+      });
+    }
 });
 
 describe("known token shortfalls stay recorded", () => {

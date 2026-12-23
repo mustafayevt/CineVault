@@ -1,4 +1,6 @@
 import { activeLocale, numberFormat } from "./locale";
+import { useInterfaceLanguage } from "./language";
+import { backups } from "./messages/en/backups";
 import { activity } from "./messages/en/activity";
 import { artwork } from "./messages/en/artwork";
 import { common } from "./messages/en/common";
@@ -14,6 +16,7 @@ import { scrape } from "./messages/en/scrape";
 import { settings } from "./messages/en/settings";
 import { shell } from "./messages/en/shell";
 import { show } from "./messages/en/show";
+import { subtitles } from "./messages/en/subtitles";
 import { torrents } from "./messages/en/torrents";
 
 /**
@@ -29,10 +32,12 @@ import { torrents } from "./messages/en/torrents";
  * - A key lives in exactly one area file (the test checks it).
  */
 export const EN_AREAS = {
+  backups,
   shell,
   library,
   movie,
   show,
+  subtitles,
   scrape,
   artwork,
   rename,
@@ -48,10 +53,12 @@ export const EN_AREAS = {
 } as const;
 
 const en = {
+  ...backups,
   ...shell,
   ...library,
   ...movie,
   ...show,
+  ...subtitles,
   ...scrape,
   ...artwork,
   ...rename,
@@ -71,16 +78,7 @@ export type MessageKey = keyof typeof en;
 /** Values a message can insert. Numbers are formatted for the selected locale. */
 export type MessageParams = Readonly<Record<string, string | number>>;
 
-/**
- * The language of the catalogue in use. English is the only one for now; plural categories are
- * chosen by this language, not by the regional format, so "1 job" stays correct whatever the
- * date and number region is.
- */
-const CATALOGUE_LANGUAGE = "en";
-
 const messages: Readonly<Record<MessageKey, string>> = en;
-
-const pluralRules = new Intl.PluralRules(CATALOGUE_LANGUAGE);
 
 function formatParam(value: string | number): string {
   return typeof value === "number" ? numberFormat(activeLocale()).format(value) : value;
@@ -122,7 +120,7 @@ function expandPlural(count: number, branchText: string, params: MessageParams):
   const branches = parseBranches(branchText);
   const chosen =
     branches.get(`=${count}`) ??
-    branches.get(pluralRules.select(count)) ??
+    branches.get(useInterfaceLanguage.getState().plurals.select(count)) ??
     branches.get("other") ??
     "";
   return render(chosen.replaceAll("#", formatParam(count)), params);
@@ -159,7 +157,7 @@ function render(template: string, params: MessageParams): string {
 
 /** The message for `key` with its parameters inserted. */
 export function t(key: MessageKey, params: MessageParams = {}): string {
-  const template = messages[key] as string | undefined;
+  const template = useInterfaceLanguage.getState().messages[key] ?? messages[key];
   return render(template ?? key, params);
 }
 

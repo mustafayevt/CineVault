@@ -339,6 +339,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         args: &["kind"],
     },
     CommandInfo {
+        name: "library_gaps",
+        module: "library",
+        args: &[],
+    },
+    CommandInfo {
         name: "library_size_total",
         module: "library",
         args: &["kind"],
@@ -362,6 +367,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         name: "list_library_review",
         module: "library_ops",
         args: &[],
+    },
+    CommandInfo {
+        name: "list_library_index",
+        module: "library",
+        args: &["query"],
     },
     CommandInfo {
         name: "list_library_rows",
@@ -407,6 +417,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         name: "list_unfinished_batches",
         module: "library_ops",
         args: &[],
+    },
+    CommandInfo {
+        name: "manage_backups",
+        module: "backups",
+        args: &["action", "password"],
     },
     CommandInfo {
         name: "match_library_items",
@@ -497,6 +512,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         name: "preview_change_source_title",
         module: "library_ops",
         args: &["id", "target"],
+    },
+    CommandInfo {
+        name: "preview_episode_edit",
+        module: "episode_scrape",
+        args: &["id"],
     },
     CommandInfo {
         name: "preview_episode_nfo",
@@ -627,6 +647,16 @@ pub const COMMANDS: &[CommandInfo] = &[
         name: "run_item_action",
         module: "actions",
         args: &["ids", "action"],
+    },
+    CommandInfo {
+        name: "save_episode_edit",
+        module: "edit",
+        args: &["id", "changes", "protect", "unprotect"],
+    },
+    CommandInfo {
+        name: "save_episode_edits",
+        module: "edit",
+        args: &["edits"],
     },
     CommandInfo {
         name: "save_item_edit",

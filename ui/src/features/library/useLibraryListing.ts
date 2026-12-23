@@ -1,9 +1,10 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { t } from "../../i18n/catalog";
 import { currentLibraryBackend } from "./libraryBackend";
-import type { LibraryQuery, LibraryRow, LibrarySortKey } from "./libraryBackend";
-import { cardTitle, libraryFolderOf, problemOf } from "./titleFacts";
+import type { LibraryQuery, LibraryRow, LibraryRowsWindow } from "./libraryBackend";
+import { cardTitle, problemOf } from "./titleFacts";
 
 /** Rows fetched per request while scrolling. */
 const PAGE_SIZE = 120;
@@ -37,7 +38,7 @@ export interface Listing {
   rowAt: (index: number) => LibraryRow | undefined;
   /**
    * The id of every title in display order, the keys of the selection. A title whose page has not
-   * arrived and whose id is not known yet has a placeholder key, which nothing can select.
+   * arrived and whose id is not known yet has a placeholder key until the selection resolves.
    */
   keys: readonly string[];
   /** Tell the listing which rows are on screen, so it loads their pages. */
@@ -65,20 +66,37 @@ function pagesFor(range: IndexRange, total: number): number[] {
 
 const bytesInRow = (row: LibraryRow): number => row.total_file_size ?? row.file_size ?? 0;
 
-function pageQuery(query: LibraryQuery, page: number, enabled: boolean) {
+function pageQuery(query: LibraryQuery, page: number) {
   return {
     queryKey: ["library", "rows", query, page] as const,
     queryFn: () => currentLibraryBackend().rows(query, page * PAGE_SIZE, PAGE_SIZE),
-    enabled,
     staleTime: Infinity,
     // Pages far from the viewport are dropped after a minute, which bounds memory.
     gcTime: 60_000,
   };
 }
 
+/** The rows and index are separate reads. Even with the same total, titles can change places. */
+function pageChanged(page: LibraryRowsWindow | undefined, offset: number, ids: readonly string[]) {
+  if (!page) return false;
+  return (
+    page.offset !== offset ||
+    page.total !== ids.length ||
+    page.items.length !== Math.min(PAGE_SIZE, ids.length - offset) ||
+    page.items.some((row, i) => row.card.id !== ids[offset + i])
+  );
+}
+
 /** Every id and size of a listing, read in chunks; the rows are dropped as they arrive. */
 async function readIndex(query: LibraryQuery, total: number) {
   const backend = currentLibraryBackend();
+  if (backend.selectionIndex) {
+    const entries = await backend.selectionIndex(query);
+    const ids = entries.map(([id]) => id);
+    if (ids.length !== total || new Set(ids).size !== total)
+      throw new Error(t("library.list.changed"));
+    return { ids, bytes: entries.map(([, bytes]) => bytes ?? 0) };
+  }
   const offsets: number[] = [];
   for (let offset = 0; offset < total; offset += INDEX_CHUNK) offsets.push(offset);
   const chunks: { id: string; bytes: number }[][] = [];
@@ -87,65 +105,17 @@ async function readIndex(query: LibraryQuery, total: number) {
     const results = await Promise.all(
       batch.map(async (offset) => {
         const window = await backend.rows(query, offset, Math.min(INDEX_CHUNK, total - offset));
+        if (window.total !== total) throw new Error(t("library.list.changed"));
         return window.items.map((row) => ({ id: row.card.id, bytes: bytesInRow(row) }));
       }),
     );
     chunks.push(...results);
   }
   const all = chunks.flat();
+  if (all.length !== total || new Set(all.map((entry) => entry.id)).size !== total) {
+    throw new Error(t("library.list.changed"));
+  }
   return { ids: all.map((entry) => entry.id), bytes: all.map((entry) => entry.bytes) };
-}
-
-type SortValue = (row: LibraryRow) => string | number | null;
-
-/** The backend's quality rank: resolution band, HDR on top, unknown height last. */
-function qualityRank(row: LibraryRow): number | null {
-  if (row.height <= 0) return null;
-  const band = row.height >= 1500 ? 8 : row.height >= 760 ? 6 : row.height >= 600 ? 4 : 2;
-  return band + (row.hdr_formats.length > 0 ? 1 : 0);
-}
-
-/** What the union of several listings sorts by; other fields fall back to the title. */
-const SORT_VALUES: Partial<Record<LibrarySortKey["field"], SortValue>> = {
-  title: (row) => row.sort_title.toLowerCase(),
-  sort_title: (row) => row.sort_title.toLowerCase(),
-  year: (row) => (row.card.year > 0 ? row.card.year : null),
-  date_added: (row) => row.date_added_ms,
-  file_modified: (row) => row.file_modified_ms,
-  runtime: (row) => (row.runtime_minutes > 0 ? row.runtime_minutes : null),
-  rating: (row) => row.rating,
-  path: (row) => row.path.toLowerCase(),
-  folder: (row) => libraryFolderOf(row.path).toLowerCase(),
-  source: (row) => row.source_label.toLowerCase(),
-  video_height: (row) => (row.height > 0 ? row.height : null),
-  quality: qualityRank,
-  total_file_size: (row) => bytesInRow(row) || null,
-  stage: (row) => ["new", "scraped", "renamed"].indexOf(row.card.lifecycle?.stage ?? "new"),
-};
-
-/** The rows of several queries as one list without repeats, in the order of `sort`. */
-function mergeRows(
-  lists: readonly (readonly LibraryRow[])[],
-  sort: readonly LibrarySortKey[],
-): LibraryRow[] {
-  const byId = new Map<string, LibraryRow>();
-  for (const list of lists) for (const row of list) byId.set(row.card.id, row);
-  const keys: readonly LibrarySortKey[] =
-    sort.length > 0 ? sort : [{ field: "title", descending: false }];
-  return [...byId.values()].sort((a, b) => {
-    for (const key of keys) {
-      const value = SORT_VALUES[key.field] ?? SORT_VALUES.title;
-      if (value === undefined) continue;
-      const left = value(a);
-      const right = value(b);
-      if (left === right) continue;
-      // Like the backend: nothing (null) sorts after every value, in both directions.
-      if (left === null || right === null) return left === null ? 1 : -1;
-      const order = left < right ? -1 : 1;
-      return key.descending ? -order : order;
-    }
-    return a.card.id < b.card.id ? -1 : 1;
-  });
 }
 
 /**
@@ -153,32 +123,17 @@ function mergeRows(
  * entry, so scrolling back is instant; page 0 carries the total, and only the pages around the
  * range on screen are fetched after it. A background read of every id and size (small, and
  * dropped row by row) lets Ctrl+A, Shift ranges and the selection bar's size work on a library
- * the scroll has not reached. With `union` the listing is the titles of any of those queries
- * (the "All problems" filter, which the backend cannot express as one query), read whole.
+ * the scroll has not reached.
  */
-export function useLibraryListing(
-  query: LibraryQuery,
-  union: readonly LibraryQuery[] | null = null,
-): Listing {
-  const windowed = union === null;
+export function useLibraryListing(query: LibraryQuery): Listing {
   const [range, setRange] = useState<IndexRange>({ start: 0, end: 0 });
 
-  const head = useQuery(pageQuery(query, 0, windowed));
-  const total = windowed ? (head.data?.total ?? 0) : 0;
+  const head = useQuery(pageQuery(query, 0));
+  const total = head.data?.total ?? 0;
   const pages = pagesFor(range, total).filter((page) => page !== 0);
-  const rest = useQueries({ queries: pages.map((page) => pageQuery(query, page, windowed)) });
+  const rest = useQueries({ queries: pages.map((page) => pageQuery(query, page)) });
 
-  const unionQueries = useQueries({
-    queries: (union ?? []).map((q) => ({
-      queryKey: ["library", "union", q] as const,
-      queryFn: () => currentLibraryBackend().rows(q, 0, INDEX_CHUNK),
-      staleTime: Infinity,
-    })),
-  });
-  const unionData = unionQueries.map((result) => result.data);
-  const unionArrivals = unionQueries.map((result) => result.dataUpdatedAt).join();
-
-  const needsIndex = windowed && total > PAGE_SIZE;
+  const needsIndex = total > PAGE_SIZE;
   const index = useQuery({
     queryKey: ["library", "index", query, total] as const,
     queryFn: () => readIndex(query, total),
@@ -187,60 +142,51 @@ export function useLibraryListing(
     gcTime: 60_000,
   });
 
-  const merged = useMemo(
-    () =>
-      union === null
-        ? null
-        : mergeRows(
-            unionData.flatMap((data) => (data === undefined ? [] : [data.items])),
-            query.sort,
-          ),
-    // The results' identities change when one arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [union, query.sort, unionArrivals],
-  );
-
   const headItems = head.data?.items;
   const pageItems = rest.map((result) => result.data?.items);
   const rowAt = (i: number): LibraryRow | undefined => {
-    if (merged !== null) return merged[i];
     const page = Math.floor(i / PAGE_SIZE);
     const items = page === 0 ? headItems : pageItems[pages.indexOf(page)];
     return items?.[i % PAGE_SIZE];
   };
 
-  const indexIds = index.data?.ids;
-  const listed = merged !== null ? merged.length : total;
+  const indexIds = needsIndex ? index.data?.ids : undefined;
+  const changed =
+    indexIds !== undefined &&
+    (pageChanged(head.data, 0, indexIds) ||
+      pages.some((page, i) => pageChanged(rest[i]?.data, page * PAGE_SIZE, indexIds)));
   // The keys change when a page or the id list arrives, not on every render.
   const arrivals = [
     head.dataUpdatedAt,
     index.dataUpdatedAt,
-    ...rest.map((r) => r.dataUpdatedAt),
+    head.status,
+    index.status,
+    ...rest.map((r, i) => `${pages[i]}:${r.status}:${r.dataUpdatedAt}`),
   ].join();
   const keys = useMemo(
     () => {
+      // Discard pending ranges before they can resolve against a different ordering.
+      if (changed) return [];
       if (indexIds !== undefined) return indexIds;
-      return Array.from({ length: listed }, (_, i) => rowAt(i)?.card.id ?? `#${i}`);
+      return Array.from({ length: total }, (_, i) => rowAt(i)?.card.id ?? `#${i}`);
     },
     // `rowAt` reads the pages whose arrival times are listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [indexIds, listed, merged, arrivals],
+    [changed, indexIds, total, arrivals, headItems],
   );
 
   const bytes = useMemo(() => {
     const map = new Map<string, number>();
-    if (merged !== null) {
-      for (const row of merged) map.set(row.card.id, bytesInRow(row));
-    } else if (!needsIndex) {
+    if (!needsIndex) {
       for (const row of headItems ?? []) map.set(row.card.id, bytesInRow(row));
     } else if (index.data !== undefined) {
       const sizes = index.data.bytes;
       index.data.ids.forEach((id, i) => map.set(id, sizes[i] ?? 0));
     }
     return map;
-  }, [merged, needsIndex, headItems, index.data]);
+  }, [needsIndex, headItems, index.data]);
 
-  const complete = merged !== null || !needsIndex || index.data !== undefined;
+  const complete = !needsIndex || index.data !== undefined;
   const totalBytes = useMemo(() => {
     if (!complete) return null;
     let sum = 0;
@@ -257,7 +203,6 @@ export function useLibraryListing(
         filesMissing: problemOf(row.card) === "missing",
         copies: row.card.copies_total,
       });
-    for (const row of merged ?? []) visit(row);
     for (const row of headItems ?? []) visit(row);
     for (const items of pageItems) for (const row of items ?? []) visit(row);
   });
@@ -270,11 +215,12 @@ export function useLibraryListing(
     [],
   );
 
-  const failed = head.error ?? rest.find((r) => r.error !== null)?.error ?? index.error ?? null;
+  const failed =
+    head.error ?? rest.find((r) => r.error !== null)?.error ?? (needsIndex ? index.error : null);
   return {
-    total: listed,
-    loading: windowed ? head.isPending : unionQueries.some((result) => result.isPending),
-    error: failed,
+    total,
+    loading: head.isPending,
+    error: failed ?? (changed ? new Error(t("library.list.changed")) : null),
     rowAt,
     keys,
     version: arrivals,

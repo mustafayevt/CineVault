@@ -26,6 +26,9 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Manage verified backups offline. Results are JSON.
+    #[command(subcommand)]
+    Backup(crate::backups::BackupCommand),
     /// Run batch steps on the movie library.
     Movie(BatchArgs),
     /// Run batch steps on the TV library.
@@ -190,7 +193,7 @@ mod tests {
         match parse(args).unwrap().command {
             Command::Movie(a) => a.request(EntityKind::Movie),
             Command::Tvshow(a) => a.request(EntityKind::Tvshow),
-            Command::Providers(_) => panic!("not a batch"),
+            Command::Providers(_) | Command::Backup(_) => panic!("not a batch"),
         }
     }
 

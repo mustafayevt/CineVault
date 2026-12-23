@@ -8,6 +8,7 @@
 //! command opens the library and runs the batch in its own process.
 
 pub mod args;
+pub mod backups;
 pub mod output;
 pub mod run;
 

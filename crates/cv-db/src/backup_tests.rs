@@ -185,3 +185,17 @@ fn a_missing_folder_has_no_backup() {
     assert_eq!(backup::newest(&backups).unwrap(), None);
     assert_eq!(backup::prune(&backups, KEEP).unwrap(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn daily_backups_never_follow_an_existing_partial_symlink() {
+    let (dir, db, backups) = library(&["Private"]);
+    std::fs::create_dir_all(&backups).unwrap();
+    let victim = dir.path().join("empty.txt");
+    std::fs::write(&victim, b"").unwrap();
+    let link = backups.join("library-2026-11-02.db.partial");
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
+    assert!(backup::write(&db, &backups, day(2)).is_err());
+    assert_eq!(std::fs::metadata(victim).unwrap().len(), 0);
+    assert!(link.is_symlink());
+}

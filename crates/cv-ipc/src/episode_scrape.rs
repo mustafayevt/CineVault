@@ -299,6 +299,20 @@ pub async fn scrape_episode(
     Ok((&outcome.outcome).into())
 }
 
+/// Reads provider values without writing to the library.
+pub async fn preview_episode_edit(
+    state: &EpisodeScrapeState,
+    id: String,
+) -> CommandResult<Vec<crate::edit::EditFieldDto>> {
+    let episode = parse_id(&id)?;
+    let item = state.service()?.preview_episode(episode).await?;
+    Ok(cv_app::edit::read_fields(&item)
+        .into_iter()
+        .filter(|f| f.lock.is_some())
+        .map(Into::into)
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

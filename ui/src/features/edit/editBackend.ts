@@ -6,6 +6,8 @@ import type {
   EditFieldDto,
   EditSavedDto,
   EditValueDto,
+  EpisodeEditDto,
+  EpisodeEditSavedDto,
   ItemEditDto,
   TitleChoiceDto,
 } from "../../bindings";
@@ -15,6 +17,8 @@ export type EditField = EditFieldDto;
 export type EditValue = EditValueDto;
 export type ItemEdit = ItemEditDto;
 export type EditSaved = EditSavedDto;
+export type EpisodeEdit = EpisodeEditDto;
+export type EpisodeEditSaved = EpisodeEditSavedDto;
 /** What a change of the title choice did: the titles that changed, for Undo. */
 export type TitleChoice = TitleChoiceDto;
 
@@ -49,6 +53,11 @@ export interface EditBackend {
    * with an {@link EditRequestError} naming the field and saves nothing.
    */
   save: (target: EditTarget, changes: readonly EditField[]) => Promise<EditSaved>;
+  /** Reads matching provider values without updating the episode or its identifiers. */
+  previewEpisode: (id: string) => Promise<EditField[]>;
+  /** Saves values and scrape locks together. The result records actual deltas for Undo. */
+  saveEpisode: (edit: EpisodeEdit) => Promise<EpisodeEditSaved>;
+  saveEpisodes: (edits: EpisodeEdit[]) => Promise<EpisodeEditSaved[]>;
   /** Locks or unlocks a field (by its lock key) against scraping. */
   setFieldLock: (target: EditTarget, lockKey: string, locked: boolean) => Promise<void>;
   /** Locks or unlocks the whole item. */
@@ -74,6 +83,15 @@ function unwrap<T>(result: Result<T>): T {
 const tauriEditBackend: EditBackend = {
   load: async ({ id }) => unwrap(await commands.getItemEdit(id)),
   save: async ({ id }, changes) => unwrap(await commands.saveItemEdit(id, [...changes])),
+  previewEpisode: async (id) => {
+    const result = await commands.previewEpisodeEdit(id);
+    if (result.status === "error")
+      throw new EditRequestError(result.error.code, result.error.message);
+    return result.data;
+  },
+  saveEpisode: async ({ id, changes, protect, unprotect }) =>
+    unwrap(await commands.saveEpisodeEdit(id, changes, protect, unprotect)),
+  saveEpisodes: async (edits) => unwrap(await commands.saveEpisodeEdits(edits)),
   setFieldLock: async ({ id }, lockKey, locked) => {
     unwrap(await commands.setFieldLock(id, lockKey, locked));
   },

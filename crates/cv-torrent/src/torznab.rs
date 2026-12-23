@@ -277,6 +277,7 @@ pub fn parse_feed(text: &str) -> Result<Feed, SourceError> {
     let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}'));
     let mut feed = Feed::default();
     let mut saw_feed = false;
+    let mut depth = 0usize;
     let mut item: Option<ItemBuilder> = None;
     // The leaf element being read inside an item and its text so far.
     let mut leaf: Option<(String, String)> = None;
@@ -285,6 +286,7 @@ pub fn parse_feed(text: &str) -> Result<Feed, SourceError> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(start)) => {
+                depth += 1;
                 let name = name_of(&start);
                 if item.is_some() {
                     item_depth += 1;
@@ -334,6 +336,7 @@ pub fn parse_feed(text: &str) -> Result<Feed, SourceError> {
                 }
             }
             Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
                 if item.is_some() {
                     if item_depth == 0 {
                         if let Some(builder) = item.take() {
@@ -359,7 +362,7 @@ pub fn parse_feed(text: &str) -> Result<Feed, SourceError> {
             Err(error) => {
                 // A feed cut off or broken part-way keeps what was read; one that never started
                 // is not a feed.
-                if saw_feed || !feed.items.is_empty() {
+                if !feed.items.is_empty() {
                     break;
                 }
                 return Err(SourceError::BadAnswer(format!(
@@ -367,6 +370,11 @@ pub fn parse_feed(text: &str) -> Result<Feed, SourceError> {
                 )));
             }
         }
+    }
+    if depth != 0 && feed.items.is_empty() && feed.error.is_none() {
+        return Err(SourceError::BadAnswer(
+            "the feed ended before a complete answer".to_owned(),
+        ));
     }
     if !saw_feed && feed.items.is_empty() && feed.skipped == 0 {
         return Err(SourceError::BadAnswer(
@@ -621,6 +629,8 @@ mod tests {
         for text in [
             "",
             "not xml at all",
+            "<rss><channel><item><title>unfinished",
+            "<rss><channel><item></channel>",
             "{\"json\":true}",
             "<html><body>hi</body></html>",
         ] {

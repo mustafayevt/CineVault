@@ -30,7 +30,7 @@ jobs:
     # The name is what branch protection requires: keep it in step with the rules on main.
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +44,14 @@ jobs:
       - uses: ./.github/actions/setup-build
         with:
           rust-components: rustfmt, clippy
+
+      # The test binaries share a 30 GB Dev Drive with their temporary libraries.
+      # Skip Windows PDB generation only. Debug assertions and optimizations stay as configured.
+      - name: Configure Windows test binaries
+        if: runner.os == 'Windows'
+        run: |
+          echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER=node $(cygpath -m "$PWD/scripts/ci-test-runner.mjs")" >> "$GITHUB_ENV"
 
       # The Tauri app embeds ui/dist at compile time, so the UI is built before the Rust checks.
       - name: UI install
@@ -73,16 +81,16 @@ jobs:
 
       - name: UI build
         working-directory: ui
-        run: bun run build
+        run: bash ../scripts/ci-diagnostics.sh bun run build
 
       - name: Rust format
         run: cargo fmt --all --check
 
       - name: Rust clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: bash scripts/ci-diagnostics.sh cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Rust test
-        run: cargo test --workspace --no-fail-fast
+        run: bash scripts/ci-diagnostics.sh cargo test --workspace --no-fail-fast
 
       - name: Compatibility fixtures
         run: cargo test -p cv-compat

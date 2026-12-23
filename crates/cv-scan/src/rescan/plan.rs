@@ -401,8 +401,24 @@ pub(crate) fn plan_movies(
     snapshot: &[StoredItem],
     fingerprints: Vec<Fingerprint>,
     now_ms: i64,
+    selected: Option<ItemId>,
 ) -> RescanPlan {
     let mut p = Planner::new(source, fingerprints, snapshot, now_ms);
+    // Pair the folder as usual so siblings keep their own files, but only update the
+    // requested movie. A sibling's missing file is outside the scope of this scan.
+    if let Some(id) = selected {
+        p.plan.known_ids.retain(|item| *item == id);
+        let owned: HashSet<_> = snapshot
+            .iter()
+            .filter(|item| item.id == id)
+            .flat_map(|item| {
+                item.files
+                    .iter()
+                    .map(|file| file_key(&file.directory, &file.filename))
+            })
+            .collect();
+        p.fps.retain(|key, _| owned.contains(key));
+    }
     if let Some(skipped) = skipped_of(&report.problems, std::path::Path::new(&source.path)) {
         p.plan.skipped = Some(skipped);
         p.plan.problems = report.problems;
@@ -453,7 +469,11 @@ pub(crate) fn plan_movies(
         let open_scanned: Vec<usize> = (0..pairs.len()).filter(|&i| pairs[i].is_none()).collect();
         let used: HashSet<usize> = pairs.iter().flatten().copied().collect();
         let open_stored: Vec<usize> = (0..stored.len())
-            .filter(|j| !used.contains(j) && files_are_gone(stored[*j]))
+            .filter(|j| {
+                selected.is_none_or(|id| stored[*j].id == id)
+                    && !used.contains(j)
+                    && files_are_gone(stored[*j])
+            })
             .collect();
         if !open_scanned.is_empty() && !open_stored.is_empty() {
             let moved = match_moved(&scanned_probes, &stored_probes, &open_scanned, &open_stored);
@@ -472,6 +492,11 @@ pub(crate) fn plan_movies(
     }
 
     for (index, (movie, pair)) in report.movies.iter().zip(pairs).enumerate() {
+        if let Some(id) = selected
+            && pair.is_none_or(|j| stored[j].id != id)
+        {
+            continue;
+        }
         match pair {
             Some(j) if relinks.contains(&index) => plan_relinked_movie(&mut p, movie, stored[j]),
             Some(j) => plan_known_movie(&mut p, movie, stored[j]),

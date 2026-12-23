@@ -34,6 +34,14 @@ export const movie = {
   "nfo.note.skipped_no_nfo": "No NFO file found",
   "nfo.note.skipped_not_managed": "The NFO file has no title, so it is not read",
   "nfo.note.kept_foreign": "A file CineVault did not write is in the way and was left untouched",
+  "nfo.note.external_change":
+    "The NFO changed outside CineVault. Use Read NFO to import it or run Rewrite NFO on the title to review replacement.",
+  "nfo.conflict.one": "{title} · NFO changed outside CineVault",
+  "nfo.conflict.replace": "Replace from library",
+  "nfo.conflict.several": "NFO changes need review in Activity",
+  "nfo.conflict.read": "Read NFO",
+  "nfo.conflict.file": "View file on disk",
+  "detail.nfo.sync.external_change": "NFO changed outside CineVault",
   "nfo.note.failed": "Failed",
   "nfo.desktopOnly": "NFO files can only be read and written in the desktop app.",
 
@@ -69,6 +77,26 @@ export const movie = {
     "Audio track {number} is the default track, so this badge describes it.",
   "detail.audio.why.first": "Audio track {number} is the first track, so this badge describes it.",
   "detail.audio.skips": "Commentary tracks are never chosen.",
+  "detail.play.audio": "Audio track",
+  "detail.play.captions": "Subtitles",
+  "detail.play.off": "Off",
+  "detail.play.track": "Track {number}",
+  "detail.play.audioUnavailable":
+    "This browser does not offer audio track selection for this file.",
+  "detail.play.subsUnavailable": "This browser has no selectable subtitles for this file.",
+  "detail.play.compatible": "This browser reports likely support for the video format.",
+  "detail.play.uncertain": "Playback depends on the codecs your browser supports.",
+  "detail.play.incompatible":
+    "This format might not play in your browser. You can download the original file.",
+  "detail.play.part": "Part {number}",
+  "detail.play.missing": "A video file is missing or its drive is offline.",
+  "detail.play.unavailable": "The server could not open the video.",
+  "detail.play.unsupported":
+    "This browser cannot play the video. Try the stream link in a signed-in browser or download this part.",
+  "detail.play.link": "Stream link",
+  "detail.play.copy": "Copy stream link",
+  "detail.play.copyFailed": "Use the Stream link menu to copy its address.",
+  "detail.play.download": "Download",
   "detail.play.failed": "Could not play {title}",
   "detail.files.missing": "The files for this title are missing",
   "detail.files.missingBody":

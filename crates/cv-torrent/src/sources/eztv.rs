@@ -34,7 +34,7 @@ struct Answer {
     status: Option<String>,
     status_message: Option<String>,
     torrents_count: Option<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::valid_rows")]
     torrents: Vec<Item>,
 }
 

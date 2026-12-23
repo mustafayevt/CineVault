@@ -146,7 +146,7 @@ interface ChipProps extends Omit<ComponentProps<"button">, "children"> {
 }
 
 /**
- * A filter or toggle chip: 24px, a pill with a `--line-edge` border and 12px text; on, it takes the
+ * A filter or toggle chip: 24px, a quiet control with a 6px radius and 12px text; on, it takes the
  * gold tint and gold edge. Chips and 28px toolbar buttons on one row share a centre line.
  */
 export function Chip({
@@ -165,16 +165,16 @@ export function Chip({
       type={type}
       aria-pressed={active}
       className={cx(
-        "cv-hoverable inline-flex h-(--h-chip) shrink-0 items-center gap-[5px] rounded-(--r-pill)",
-        "border border-solid px-2.5 text-(length:--fs-12) leading-none font-(weight:--fw-500) whitespace-nowrap",
+        "cv-hoverable inline-flex h-(--h-chip) shrink-0 items-center gap-[5px] rounded-(--r-6)",
+        "border border-solid px-2 text-(length:--fs-12) leading-none font-(weight:--fw-500) whitespace-nowrap",
         "[&_svg]:size-3 [&_svg]:shrink-0",
         active
           ? "border-gold-tint-edge bg-gold-tint text-gold"
           : cx(
               "bg-transparent",
               tone === "warn"
-                ? "border-warn-bar text-warn"
-                : "border-line-edge text-text-2 enabled:hover:bg-surface-active enabled:hover:text-text",
+                ? "border-transparent text-warn hover:bg-warn-tint"
+                : "border-transparent text-text-2 enabled:hover:bg-surface-active enabled:hover:text-text",
               "enabled:active:bg-surface-pressed",
             ),
         "disabled:text-text-disabled",
@@ -186,7 +186,10 @@ export function Chip({
       {children}
       {count !== undefined && (
         <b
-          className={cx("font-(weight:--fw-600) tabular-nums", active ? "text-gold" : "text-text")}
+          className={cx(
+            "font-(weight:--fw-600) tabular-nums",
+            active ? "text-gold" : "text-text-2",
+          )}
         >
           {count}
         </b>

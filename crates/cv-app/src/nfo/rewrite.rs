@@ -22,6 +22,7 @@ use super::paths::{
     show_targets,
 };
 use super::report::{FileOutcome, FileReport, SkipReason, UnitReport, UnitStatus};
+use super::revision::Versions;
 use super::service::{NfoService, Run, ShowScope, old_text, parent_exists};
 
 /// The outcome of writing one NFO to all of its names.
@@ -72,6 +73,7 @@ fn keep_original(
     data_source: Option<&Path>,
     path: &Path,
     new: Option<&str>,
+    preserve: bool,
 ) -> io::Result<()> {
     let bytes = match cv_fs::retry("reading an NFO", path, || std::fs::read(path)) {
         Ok(bytes) => bytes,
@@ -82,7 +84,7 @@ fn keep_original(
     if matches!(
         classify_nfo_text(&text),
         NfoOwnership::Foreign | NfoOwnership::Empty | NfoOwnership::Missing
-    ) || written_by_cinevault(&text)
+    ) || (!preserve && written_by_cinevault(&text))
         || new.is_some_and(|new| !content_differs(&text, new))
     {
         return Ok(());
@@ -105,13 +107,22 @@ fn keep_original(
 /// NFOs never create their folder, so an unplugged drive is reported instead of recreated. An NFO
 /// CineVault did not write is first kept in the trash folder of `data_source` (see
 /// [`keep_original`]).
-pub(crate) fn write_targets(
+fn write_targets(
     run: &mut Run,
+    id: ItemId,
     targets: &NfoTargets,
     content: &str,
     create_dirs: bool,
     data_source: Option<&Path>,
 ) -> Written {
+    // Selecting a show or season normally includes its children. An approval only covers
+    // the file group named by the review, never another episode of the same show.
+    if run.reviewed.as_ref().is_some_and(|(item, _)| *item != id) {
+        return Written {
+            files: Vec::new(),
+            status: UnitStatus::Unchanged,
+        };
+    }
     let mut files: Vec<FileReport> = Vec::new();
     let reachable: Vec<&PathBuf> = targets
         .write
@@ -126,6 +137,48 @@ pub(crate) fn write_targets(
             },
         };
     }
+    let versions = match Versions::inspect(&run.db, targets) {
+        Ok(v) => v,
+        Err(error) => {
+            return Written {
+                files,
+                status: UnitStatus::Failed {
+                    message: error.to_string(),
+                },
+            };
+        }
+    };
+    if let Some(path) = versions.conflict() {
+        let revision = versions.token();
+        if run
+            .reviewed
+            .as_ref()
+            .is_none_or(|(_, token)| token != &revision)
+        {
+            files.push(FileReport {
+                path: path.to_owned(),
+                outcome: FileOutcome::Conflict { revision },
+            });
+            return Written {
+                files,
+                status: UnitStatus::Failed {
+                    message: format!(
+                        "{} changed outside CineVault. The file was left alone. Use Read NFO to import it or Rewrite NFO to review the change.",
+                        path.display()
+                    ),
+                },
+            };
+        }
+    } else if run.reviewed.is_some() {
+        return Written {
+            files,
+            status: UnitStatus::Failed {
+                message:
+                    "The NFO changed since review. Check the current file before rewriting it."
+                        .to_owned(),
+            },
+        };
+    }
     let mut ours = false;
     let mut failed: Option<String> = None;
     for path in &targets.write {
@@ -133,12 +186,21 @@ pub(crate) fn write_targets(
             FileOutcome::Failed {
                 message: "the folder is not reachable".to_owned(),
             }
-        } else if let Err(e) = keep_original(run, data_source, path, Some(content)) {
+        } else if let Err(e) = keep_original(
+            run,
+            data_source,
+            path,
+            Some(content),
+            versions.unverified(path),
+        ) {
             FileOutcome::Failed {
                 message: format!("the original NFO could not be kept, so it was left alone: {e}"),
             }
         } else {
-            match run.journal.write(path, content) {
+            match versions
+                .verify(path)
+                .and_then(|()| run.journal.write(path, content))
+            {
                 Ok(WriteOutcome::Created) => FileOutcome::Created,
                 Ok(WriteOutcome::Replaced) => FileOutcome::Updated,
                 Ok(WriteOutcome::Unchanged) => FileOutcome::Unchanged,
@@ -149,7 +211,19 @@ pub(crate) fn write_targets(
             }
         };
         match &outcome {
-            FileOutcome::Created | FileOutcome::Updated | FileOutcome::Unchanged => ours = true,
+            FileOutcome::Created | FileOutcome::Updated | FileOutcome::Unchanged => {
+                ours = true;
+                match versions.record(
+                    &run.db,
+                    path,
+                    Some(content),
+                    outcome == FileOutcome::Unchanged,
+                ) {
+                    Ok(Some(change)) => run.revisions.push(change),
+                    Ok(None) => {}
+                    Err(error) => failed = Some(error.to_string()),
+                }
+            }
             FileOutcome::Failed { message } if failed.is_none() => failed = Some(message.clone()),
             _ => {}
         }
@@ -163,7 +237,9 @@ pub(crate) fn write_targets(
     // not a managed candidate.
     if ours && failed.is_none() {
         for stale in stale_nfos(&targets.candidates, &targets.write) {
-            if let Err(e) = keep_original(run, data_source, &stale, None) {
+            if let Err(e) =
+                keep_original(run, data_source, &stale, None, versions.unverified(&stale))
+            {
                 if failed.is_none() {
                     failed = Some(e.to_string());
                 }
@@ -177,8 +253,18 @@ pub(crate) fn write_targets(
                 });
                 continue;
             }
-            let outcome = match run.journal.trash(&stale) {
-                Ok(true) => FileOutcome::MovedToTrash,
+            let outcome = match versions
+                .verify(&stale)
+                .and_then(|()| run.journal.trash(&stale))
+            {
+                Ok(true) => {
+                    match versions.record(&run.db, &stale, None, false) {
+                        Ok(Some(change)) => run.revisions.push(change),
+                        Ok(None) => {}
+                        Err(error) => failed = Some(error.to_string()),
+                    }
+                    FileOutcome::MovedToTrash
+                }
                 Ok(false) => continue,
                 Err(e) => FileOutcome::Failed {
                     message: e.to_string(),
@@ -290,7 +376,7 @@ impl NfoService {
         }
         let content = render_movie_nfo_for(run.settings.movie_connector, &movie, &options);
         let source = data_source_of(&item);
-        let written = write_targets(run, &targets, &content, false, source.as_deref());
+        let written = write_targets(run, id, &targets, &content, false, source.as_deref());
         run.units.push(unit(id, label, written));
     }
 
@@ -326,7 +412,7 @@ impl NfoService {
             return;
         };
         let content = render_movie_set_nfo(run.settings.set_connector, &set, &run.settings.movie);
-        let written = write_targets(run, &targets, &content, true, None);
+        let written = write_targets(run, id, &targets, &content, true, None);
         run.units.push(unit(id, label, written));
     }
 
@@ -412,7 +498,8 @@ impl NfoService {
             match &show_paths {
                 Some(targets) => {
                     let content = render_show_nfo(run.settings.tv_connector, &show, &tv);
-                    let written = write_targets(run, targets, &content, false, source.as_deref());
+                    let written =
+                        write_targets(run, id, targets, &content, false, source.as_deref());
                     run.units.push(unit(id, show_title.clone(), written));
                 }
                 None => run.units.push(UnitReport::skipped(
@@ -451,7 +538,8 @@ impl NfoService {
                 apply_old_season_nfo(&mut season_nfo, &old, &tv.common);
             }
             let content = render_season_nfo(&show, &season_nfo, &tv);
-            let written = write_targets(run, &targets, &content, false, source.as_deref());
+            let written =
+                write_targets(run, season_id, &targets, &content, false, source.as_deref());
             run.units.push(unit(season_id, label, written));
         }
 
@@ -502,7 +590,7 @@ impl NfoService {
         }
         let content = render_episode_nfo(run.settings.tv_connector, &models, &tv);
         let source = data_source_of(show);
-        let written = write_targets(run, &targets, &content, false, source.as_deref());
+        let written = write_targets(run, id, &targets, &content, false, source.as_deref());
         run.units.push(unit(id, label, written));
     }
 }

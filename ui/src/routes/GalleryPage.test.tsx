@@ -79,7 +79,7 @@ describe("component gallery", () => {
       expect(within(column).getAllByRole("switch").length).toBe(4);
       // Selectors and chips.
       expect(within(column).getByRole("group", { name: "Library kind" })).toBeInTheDocument();
-      expect(within(column).getByRole("button", { name: /^Scraped/ })).toHaveAttribute(
+      expect(within(column).getByRole("button", { name: /^Scraped\s*86$/ })).toHaveAttribute(
         "aria-pressed",
         "true",
       );

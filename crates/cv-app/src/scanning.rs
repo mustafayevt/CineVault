@@ -48,7 +48,7 @@ use cv_artwork::thumb::ThumbCache;
 use cv_artwork::thumb_job::{build_after, default_parallelism as thumb_parallelism};
 use cv_db::repo::clear_all_new;
 use cv_db::repo::data_sources::{get_source, list_sources};
-use cv_db::repo::media_info::{SourceCounts, pending_media_info, source_counts};
+use cv_db::repo::media_info::{SourceCounts, pending_media_info_in, source_counts};
 use cv_db::repo::network_shares::NetworkShare;
 use cv_db::{Database, DbError};
 use cv_domain::{DataSource, ItemId, SourceKind};
@@ -224,10 +224,36 @@ pub struct SourceHealth {
     pub share: Option<NetworkShare>,
 }
 
+/// A scan only asks for pending video details inside its own scope. Startup and Read now
+/// can request every online title. Concurrent scans share one worker without losing either scope.
+enum MediaScope {
+    All,
+    Scanned(Vec<ItemId>),
+}
+
+impl MediaScope {
+    fn ids(&self) -> Option<&[ItemId]> {
+        match self {
+            Self::All => None,
+            Self::Scanned(ids) => Some(ids),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Sweep {
     running: bool,
-    dirty: bool,
+    pending: Option<MediaScope>,
+}
+
+impl Sweep {
+    fn queue(&mut self, request: MediaScope) {
+        match (&mut self.pending, request) {
+            (Some(MediaScope::All), _) => {}
+            (Some(MediaScope::Scanned(ids)), MediaScope::Scanned(more)) => ids.extend(more),
+            (pending, scope) => *pending = Some(scope),
+        }
+    }
 }
 
 /// What Reload media info did.
@@ -390,6 +416,7 @@ impl ScanService {
     pub fn rescan_all(&self) -> Result<RescanRun, ScanError> {
         let targets = rescan_targets(&self.db)?;
         self.reset_new_if_asked()?;
+        self.repair_date_added();
         self.submit(targets)
     }
 
@@ -506,6 +533,7 @@ impl ScanService {
                 id: source.id,
                 kind: source.kind,
                 folder,
+                movie: (source.kind == SourceKind::Movie).then_some(id),
                 name: title.clone(),
             }
         };
@@ -523,7 +551,6 @@ impl ScanService {
     }
 
     fn submit(&self, targets: Vec<RescanTarget>) -> Result<RescanRun, ScanError> {
-        self.repair_date_added();
         let sources = targets
             .iter()
             .filter(|target| matches!(target, RescanTarget::Source { .. }))
@@ -544,7 +571,6 @@ impl ScanService {
         targets: Vec<RescanTarget>,
         name: String,
     ) -> Result<RescanRun, ScanError> {
-        self.repair_date_added();
         let handle = submit_rescan_named(
             &self.jobs,
             Arc::clone(&self.db),
@@ -643,7 +669,15 @@ impl ScanService {
         let new_items: usize = reports.iter().map(|r| r.new_items.len()).sum();
         let updated: usize = reports.iter().map(|r| r.updated.len()).sum();
         tracing::info!(new_items, updated, "library scan finished");
-        self.request_media_info();
+        let ids: Vec<_> = reports
+            .iter()
+            .filter(|report| report.skipped.is_none())
+            .flat_map(|report| report.scanned_items.iter().chain(&report.new_items))
+            .copied()
+            .collect();
+        if !ids.is_empty() {
+            self.request_media_scope(MediaScope::Scanned(ids));
+        }
         let hook = locked(&self.after_scan).clone();
         if let Some(hook) = hook {
             let found: Vec<ItemId> = reports
@@ -781,6 +815,7 @@ impl ScanService {
             return Ok(());
         }
         self.reset_new_if_asked()?;
+        self.repair_date_added();
         self.submit(targets).map(drop)
     }
 
@@ -834,11 +869,15 @@ impl ScanService {
     /// missed. Returns [`MediaInfoStatus::Missing`] (after telling the user once) when MediaInfo
     /// is not installed. Must be called inside a tokio runtime.
     pub fn request_media_info(&self) -> MediaInfoStatus {
+        self.request_media_scope(MediaScope::All)
+    }
+
+    fn request_media_scope(&self, scope: MediaScope) -> MediaInfoStatus {
         if let Err(error) = self.open_reader() {
             // Say so only when something is waiting; an empty library has nothing to read.
             let waiting = self
                 .db
-                .read(|conn| pending_media_info(conn, 1))
+                .read(|conn| pending_media_info_in(conn, 1, scope.ids()))
                 .is_ok_and(|pending| !pending.is_empty());
             if waiting {
                 self.announce_media_info_missing(&error.to_string());
@@ -847,10 +886,19 @@ impl ScanService {
         }
         // A new request (a scan, a start, Read now) tries again what failed earlier in this
         // session; what stays unreadable is skipped by its mark in the library.
-        self.session.forget_all();
+        match &scope {
+            MediaScope::All => self.session.forget_all(),
+            MediaScope::Scanned(ids) => {
+                if self.session.failed_count() > 0 {
+                    for id in ids {
+                        self.session.forget(id.0);
+                    }
+                }
+            }
+        }
         {
             let mut sweep = locked(&self.sweep);
-            sweep.dirty = true;
+            sweep.queue(scope);
             if sweep.running {
                 return MediaInfoStatus::Ready;
             }
@@ -932,7 +980,10 @@ impl ScanService {
         loop {
             {
                 let sweep = locked(&self.sweep);
-                if !sweep.running && !sweep.dirty && self.follow_ups.load(Ordering::SeqCst) == 0 {
+                if !sweep.running
+                    && sweep.pending.is_none()
+                    && self.follow_ups.load(Ordering::SeqCst) == 0
+                {
                     return;
                 }
             }
@@ -968,22 +1019,23 @@ impl ScanService {
 
     async fn sweep_media_info(self: Arc<Self>) {
         loop {
-            {
+            let scope = {
                 let mut sweep = locked(&self.sweep);
-                if !sweep.dirty {
+                let Some(scope) = sweep.pending.take() else {
                     sweep.running = false;
                     return;
-                }
-                sweep.dirty = false;
-            }
+                };
+                scope
+            };
             let Ok(reader) = self.open_reader() else {
                 // The tool went away between the request and now; the titles stay pending.
                 continue;
             };
             let db = Arc::clone(&self.db);
-            let pending =
-                tokio::task::spawn_blocking(move || db.read(|c| pending_media_info(c, usize::MAX)))
-                    .await;
+            let pending = tokio::task::spawn_blocking(move || {
+                db.read(|c| pending_media_info_in(c, usize::MAX, scope.ids()))
+            })
+            .await;
             let targets: Vec<_> = match pending {
                 Ok(Ok(list)) => list
                     .into_iter()
@@ -1266,6 +1318,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn overlapping_media_requests_accumulate_until_a_full_request_covers_them() {
+        let mut sweep = Sweep::default();
+        sweep.queue(MediaScope::Scanned(vec![ItemId(1)]));
+        sweep.queue(MediaScope::Scanned(vec![ItemId(2)]));
+        assert_eq!(
+            sweep.pending.as_ref().unwrap().ids().unwrap(),
+            &[ItemId(1), ItemId(2)]
+        );
+        sweep.queue(MediaScope::All);
+        sweep.queue(MediaScope::Scanned(vec![ItemId(3)]));
+        assert!(matches!(sweep.pending, Some(MediaScope::All)));
+    }
 
     fn counts(titles: u64, offline: u64) -> SourceCounts {
         SourceCounts {

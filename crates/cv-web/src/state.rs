@@ -46,9 +46,23 @@ const STREAM_HISTORY: usize = 512;
 
 struct ClientStream {
     sender: SseSender,
+    disconnected_since: Option<Instant>,
     history: VecDeque<(u64, String)>,
     /// The key of the session that opened it; signing out ends the streams of that session.
     session: String,
+}
+
+impl ClientStream {
+    /// Keep replay state briefly after a connection drops. A reload gets a new client id, so
+    /// abandoning a page must not leave its entire history in the server for the session's life.
+    fn expired(&mut self) -> bool {
+        self.sender.is_closed()
+            && self
+                .disconnected_since
+                .get_or_insert_with(Instant::now)
+                .elapsed()
+                >= Duration::from_secs(30)
+    }
 }
 
 /// One Server-Sent Events connection per page, by the client id the page minted.
@@ -77,22 +91,26 @@ impl Streams {
         let Ok(mut clients) = self.clients.lock() else {
             return (Vec::new(), receiver);
         };
+        clients.retain(|_, stream| !stream.expired());
         let entry = clients
             .entry(client.to_owned())
             .or_insert_with(|| ClientStream {
                 sender: sender.clone(),
+                disconnected_since: None,
                 history: VecDeque::new(),
                 session: session.to_owned(),
             });
         entry.sender = sender;
-        entry.session = session.to_owned();
+        entry.disconnected_since = None;
+        if entry.session != session {
+            entry.history.clear();
+            entry.session = session.to_owned();
+        }
         let mut replay = Vec::new();
         let mut reset = false;
         if let Some(last) = last_event_id {
             let oldest = entry.history.front().map(|(id, _)| *id);
-            if let Some(oldest) = oldest
-                && oldest > last.saturating_add(1)
-            {
+            if oldest.is_none_or(|id| id > last.saturating_add(1)) {
                 reset = true;
             } else {
                 for (id, data) in &entry.history {
@@ -138,15 +156,24 @@ impl Streams {
         let Some(stream) = clients.get_mut(client) else {
             return false;
         };
+        if stream.expired() {
+            clients.remove(client);
+            return false;
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         if stream.history.len() == STREAM_HISTORY {
             stream.history.pop_front();
         }
         stream.history.push_back((id, data.clone()));
-        stream
+        // A briefly disconnected page still needs its subscriptions. Buffer the message for
+        // Last-Event-ID replay rather than telling the jobs and notices hubs to drop the sink.
+        match stream
             .sender
             .try_send(Ok(Event::default().id(id.to_string()).data(data)))
-            .is_ok()
+        {
+            Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => true,
+            Err(mpsc::error::TrySendError::Full(_)) => false,
+        }
     }
 
     /// One channel message: the shape `ui/src/lib/ipc.ts` reads as `{kind, stream, index, message}`.
@@ -399,4 +426,34 @@ pub(crate) struct WebState {
     /// Set once a request came through a proxy that is not trusted, so the warning is logged
     /// once a run.
     pub(crate) proxy_warned: Arc<AtomicBool>,
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_replays_only_that_pages_messages_and_expires_closed_tabs() {
+        let streams = Streams::default();
+        let (_, first) = streams.connect("first", "session", None);
+        let (_, mut second) = streams.connect("second", "session", None);
+        assert!(streams.send_data("first", "one".to_owned()));
+        drop(first);
+        assert!(streams.send_data("first", "two".to_owned()));
+        assert!(second.try_recv().is_err());
+        let (replayed, first) = streams.connect("first", "session", Some(1));
+        assert_eq!(replayed.len(), 1);
+        drop(first);
+        streams
+            .clients
+            .lock()
+            .unwrap()
+            .get_mut("first")
+            .unwrap()
+            .disconnected_since = Some(Instant::now() - Duration::from_secs(31));
+        assert!(!streams.send_data("first", "expired".to_owned()));
+        assert!(!streams.clients.lock().unwrap().contains_key("first"));
+        assert!(streams.send_data("second", "still open".to_owned()));
+        assert!(second.try_recv().is_ok());
+    }
 }

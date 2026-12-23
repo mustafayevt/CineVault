@@ -63,12 +63,10 @@ pub mod reasons;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cv_db::repo::availability::{AvailabilityReport, StdFileProbe};
+use cv_db::repo::availability::{AvailabilityReport, StdFileProbe, plan_availability_for_ids};
 use cv_db::repo::data_sources::list_sources;
-use cv_db::repo::fingerprint::{StoredItem, library_snapshot, list_fingerprints};
-use cv_db::repo::{
-    AvailabilityChange, PathStyle, apply_availability, get_availability, plan_availability_of,
-};
+use cv_db::repo::fingerprint::{StoredItem, library_snapshot_in, list_fingerprints_in};
+use cv_db::repo::{AvailabilityChange, PathStyle, apply_availability, get_availability};
 use cv_db::{Database, DbError};
 use cv_domain::{Availability, DataSource, ItemId, ItemKind, SourceKind};
 
@@ -145,6 +143,8 @@ pub struct RescanReport {
     /// Some folders could not be read.
     pub partial: bool,
     pub stats: PlanStats,
+    /// Previously stored items covered by this walk, including those still waiting for media info.
+    pub scanned_items: Vec<ItemId>,
     /// Items created by this rescan (movies, shows and episodes, flagged NEW).
     pub new_items: Vec<ItemId>,
     /// Of those, the movies and shows.
@@ -184,6 +184,8 @@ pub struct RescanScope<'a> {
     /// A folder inside the source (a title's folder) to read alone; `None`, or the source's own
     /// folder, reads the whole source. A folder outside the source reads the whole source too.
     pub focus: Option<&'a str>,
+    /// The particular movie that requested Scan again in a potentially shared folder.
+    pub movie: Option<ItemId>,
     /// Told the titles a whole-source walk finds and reads.
     pub observer: Option<&'a dyn WalkObserver>,
 }
@@ -194,23 +196,6 @@ impl RescanScope<'_> {
         self.focus
             .filter(|focus| is_under(focus, &source.path) && folded(focus) != folded(&source.path))
     }
-}
-
-/// The stored items of `focus`: the movies and shows whose folder lies in it, with their seasons
-/// and episodes.
-fn within(items: Vec<StoredItem>, focus: &str) -> Vec<StoredItem> {
-    let top: HashSet<ItemId> = items
-        .iter()
-        .filter(|item| matches!(item.kind, ItemKind::Movie | ItemKind::Show))
-        .filter(|item| is_under(&item.path, focus))
-        .map(|item| item.id)
-        .collect();
-    items
-        .into_iter()
-        .filter(|item| {
-            top.contains(&item.id) || item.parent_id.is_some_and(|parent| top.contains(&parent))
-        })
-        .collect()
 }
 
 /// Walks a data source and plans what to write. Reads the database, writes nothing.
@@ -256,8 +241,11 @@ pub fn plan_rescan_in(
                 return Err(RescanError::Cancelled);
             }
             let (snapshot, fps, adopted) = load_state(db, source, &all, &nested, focus)?;
-            let mut plan = plan::plan_movies(source, report, &snapshot, fps, now);
-            plan.adopted = adopted;
+            let mut plan = plan::plan_movies(source, report, &snapshot, fps, now, scope.movie);
+            plan.adopted = adopted
+                .into_iter()
+                .filter(|id| scope.movie.is_none_or(|movie| movie == *id))
+                .collect();
             Ok(plan)
         }
         SourceKind::Tv => {
@@ -304,17 +292,12 @@ fn load_state(
 ) -> Result<State, DbError> {
     db.read(|conn| {
         let kinds = kinds_of(source.kind);
-        let mut snapshot: Vec<StoredItem> = library_snapshot(conn, &source.path)?
+        let mut snapshot: Vec<StoredItem> = library_snapshot_in(conn, &source.path, focus)?
             .into_iter()
             .filter(|item| kinds.contains(&item.kind))
             .collect();
-        let mut adopted = detached_under(conn, source, all, nested)?;
-        let mut fingerprints = list_fingerprints(conn, &source.path)?;
-        if let Some(focus) = focus {
-            snapshot = within(snapshot, focus);
-            adopted = within(adopted, focus);
-            fingerprints.retain(|fp| is_under(&fp.path, focus));
-        }
+        let adopted = detached_under(conn, source, all, nested, focus)?;
+        let fingerprints = list_fingerprints_in(conn, &source.path, focus)?;
         let ids: Vec<ItemId> = adopted.iter().map(|item| item.id).collect();
         snapshot.extend(adopted);
         Ok((snapshot, fingerprints, ids))
@@ -364,6 +347,7 @@ fn detached_under(
     source: &DataSource,
     all: &[DataSource],
     nested: &[String],
+    focus: Option<&str>,
 ) -> Result<Vec<StoredItem>, DbError> {
     let kinds = kinds_of(source.kind);
     let mut roots: Vec<String> = {
@@ -377,10 +361,15 @@ fn detached_under(
     roots.sort();
     let mut out = Vec::new();
     for root in roots {
-        if folded(&root) == folded(&source.path) {
+        // Active library folders of this kind cannot contribute detached titles.
+        if folded(&root) == folded(&source.path)
+            || all
+                .iter()
+                .any(|s| s.kind == source.kind && folded(&s.path) == folded(&root))
+        {
             continue;
         }
-        let items = library_snapshot(conn, &root)?;
+        let items = library_snapshot_in(conn, &root, focus.or(Some(&source.path)))?;
         let top: HashSet<ItemId> = items
             .iter()
             .filter(|item| {
@@ -399,38 +388,16 @@ fn detached_under(
     Ok(out)
 }
 
-/// Which items a availability refresh may change.
-enum Scope {
-    /// The items of one data source. When `hold_missing`, a "missing" verdict is not trusted
-    /// (the root is reachable but empty, as an unmounted drive's mount point is).
-    Source {
-        ids: HashSet<ItemId>,
-        hold_missing: bool,
-    },
-    /// Items no library folder of their kind holds: the folder was removed or remapped away,
-    /// or its path is now a library folder of the other kind.
-    Detached {
-        sources: Vec<DataSource>,
-        owners: HashMap<ItemId, (String, ItemKind)>,
-    },
-}
-
-/// Recomputes availability inside `scope` and writes only the rows that changed. The items of
-/// `superseded` are missing whatever their files say, with the reason given.
+/// Probe only the items the scan covered. An empty mount point must not turn a whole drive
+/// into missing titles. Superseded titles stay missing whatever their files say.
 fn refresh_scope(
     db: &Database,
-    scope: &Scope,
+    ids: &[ItemId],
+    hold_missing: bool,
     superseded: &[(ItemId, String)],
 ) -> Result<AvailabilityOutcome, DbError> {
-    // Only the items in scope are probed: a scan of one folder never reads every title's files.
-    let wanted = |id: ItemId| match scope {
-        Scope::Source { ids, .. } => ids.contains(&id),
-        Scope::Detached { sources, owners } => owners
-            .get(&id)
-            .is_some_and(|(root, kind)| is_detached(root, *kind, sources)),
-    };
     let plan =
-        db.read(|conn| plan_availability_of(conn, &StdFileProbe, PathStyle::current(), &wanted))?;
+        db.read(|conn| plan_availability_for_ids(conn, &StdFileProbe, PathStyle::current(), ids))?;
     let mut outcome = AvailabilityOutcome {
         report: plan.report,
         ..AvailabilityOutcome::default()
@@ -439,14 +406,7 @@ fn refresh_scope(
         .changes
         .into_iter()
         .filter(|c| !superseded.iter().any(|(id, _)| *id == c.id))
-        .filter(|c| match scope {
-            Scope::Source { ids, hold_missing } => {
-                ids.contains(&c.id) && !(*hold_missing && c.state == Availability::Missing)
-            }
-            Scope::Detached { sources, owners } => owners
-                .get(&c.id)
-                .is_some_and(|(root, kind)| is_detached(root, *kind, sources)),
-        })
+        .filter(|c| !(hold_missing && c.state == Availability::Missing))
         .collect();
     for c in &changes {
         match c.state {
@@ -498,7 +458,7 @@ pub fn apply_rescan(
     let wrote = !plan.is_empty();
 
     // Who may have their availability changed: the items that existed before this rescan.
-    let ids: HashSet<ItemId> = plan.known_ids.iter().copied().collect();
+    let scanned_items = plan.known_ids.clone();
     let superseded = plan.superseded.clone();
     let relinked = plan.relinked.clone();
     for moved in &relinked {
@@ -513,10 +473,8 @@ pub fn apply_rescan(
 
     let availability = refresh_scope(
         db,
-        &Scope::Source {
-            ids,
-            hold_missing: skipped == Some(Skipped::SourceEmpty),
-        },
+        &scanned_items,
+        skipped == Some(Skipped::SourceEmpty),
         &superseded,
     )?;
     Ok(RescanReport {
@@ -524,6 +482,7 @@ pub fn apply_rescan(
         skipped,
         partial,
         stats,
+        scanned_items,
         new_items: applied.new_items,
         new_titles: applied.new_titles,
         new_episodes: applied.new_episodes,
@@ -603,6 +562,7 @@ pub fn rescan_folder(
         &|| false,
         RescanScope {
             focus: Some(folder),
+            movie: None,
             observer: None,
         },
     )
@@ -633,11 +593,11 @@ pub fn count_source_titles(
 /// or remapped folder), so they show as offline or missing instead of keeping a stale state.
 pub fn refresh_detached(db: &Database) -> Result<AvailabilityOutcome, RescanError> {
     let (sources, owners) = detached_scope(db)?;
-    Ok(refresh_scope(
-        db,
-        &Scope::Detached { sources, owners },
-        &[],
-    )?)
+    let ids: Vec<_> = owners
+        .into_iter()
+        .filter_map(|(id, (root, kind))| is_detached(&root, kind, &sources).then_some(id))
+        .collect();
+    Ok(refresh_scope(db, &ids, false, &[])?)
 }
 
 /// Whether any title sits outside every library folder of its kind (its folder was removed or

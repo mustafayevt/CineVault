@@ -27,6 +27,8 @@
         if (!look) return;
         var light = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches;
         root.dataset.theme = look.theme === "system" ? (light ? "light" : "dark") : look.theme;
+        if (["premiere", "harbor", "grove", "iris"].includes(look.palette))
+          root.dataset.palette = look.palette;
         if (look.motion === "reduced" || look.motion === "full") root.dataset.motion = look.motion;
       })();
     </script>

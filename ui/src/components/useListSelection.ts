@@ -7,6 +7,8 @@ export type ListKey = string | number;
 export interface ListSelectionOptions<K extends ListKey> {
   /** Every item of the list in display order. */
   keys: readonly K[];
+  /** Virtual lists may resolve selected slots into IDs, only within the same ordered result. */
+  placeholders?: { scope: string; isPending: (key: K) => boolean };
   /** Opens an item: Enter on the current item and double-click. Left out, lists have no Open. */
   onOpen?: (key: K) => void;
   /** Items per row in a grid: Left/Right step one item, Up/Down one row. A list leaves it at 1. */
@@ -29,6 +31,10 @@ export interface ListSelection<K extends ListKey> {
   count: number;
   /** The item the keyboard is on (the last one clicked or moved to), or null. */
   current: K | null;
+  /** The last point from which Shift extends the selection. */
+  anchor: K | null;
+  /** Restore by identity, dropping items which are no longer in the listing. */
+  restore: (snapshot: SelectionSnapshot<K>) => void;
   /** The index of `current` in `keys`, or -1. */
   currentIndex: number;
   isSelected: (key: K) => boolean;
@@ -50,13 +56,13 @@ export interface ListSelection<K extends ListKey> {
   };
 }
 
-interface State<K> {
+export interface SelectionSnapshot<K> {
   selected: ReadonlySet<K>;
   current: K | null;
   anchor: K | null;
 }
 
-const EMPTY: State<never> = { selected: new Set(), current: null, anchor: null };
+const EMPTY: SelectionSnapshot<never> = { selected: new Set(), current: null, anchor: null };
 
 function rangeOf<K>(keys: readonly K[], from: number, to: number): K[] {
   const [start, end] = from <= to ? [from, to] : [to, from];
@@ -73,11 +79,12 @@ function rangeOf<K>(keys: readonly K[], from: number, to: number): K[] {
  */
 export function useListSelection<K extends ListKey>({
   keys,
+  placeholders,
   onOpen,
   columns = 1,
   pageSize = 10,
 }: ListSelectionOptions<K>): ListSelection<K> {
-  const [state, setState] = useState<State<K>>(EMPTY);
+  const [state, setState] = useState<SelectionSnapshot<K>>(EMPTY);
 
   const indexOf = useMemo(() => {
     const map = new Map<K, number>();
@@ -87,20 +94,57 @@ export function useListSelection<K extends ListKey>({
 
   // Items that leave the list (a filter, a removal) leave the selection for good, so a later
   // action never reaches titles the user can no longer see.
-  const [listed, setListed] = useState(indexOf);
-  if (listed !== indexOf) {
-    setListed(indexOf);
+  const scope = placeholders?.scope;
+  const [listed, setListed] = useState({ indexOf, scope });
+  if (listed.indexOf !== indexOf || listed.scope !== scope) {
+    setListed({ indexOf, scope });
     const gone = (key: K | null) => key !== null && !indexOf.has(key);
-    if ([...state.selected].some(gone) || gone(state.current) || gone(state.anchor)) {
+    if (
+      placeholders &&
+      listed.scope !== scope &&
+      [...state.selected].some(placeholders.isPending)
+    ) {
+      // A pending range belongs to the old filter. Never carry just its loaded subset across.
+      setState(EMPTY);
+    } else if ([...state.selected].some(gone) || gone(state.current) || gone(state.anchor)) {
+      const resolve = (key: K | null): K | null => {
+        if (key === null || indexOf.has(key)) return key;
+        const at = listed.indexOf.get(key);
+        if (at === undefined || listed.scope !== scope || !placeholders) return null;
+        // While indexing, scrolling can evict a page just as another arrives. Remap
+        // only between a slot and an ID, never from one real ID to a different title.
+        const next = keys[at];
+        if (next === undefined) return null;
+        return placeholders.isPending(key) || placeholders.isPending(next) ? next : null;
+      };
+      const selected = new Set<K>();
+      for (const key of state.selected) {
+        const resolved = resolve(key);
+        if (resolved !== null) selected.add(resolved);
+      }
       setState({
-        selected: new Set([...state.selected].filter((key) => indexOf.has(key))),
-        current: gone(state.current) ? null : state.current,
-        anchor: gone(state.anchor) ? null : state.anchor,
+        selected,
+        current: resolve(state.current),
+        anchor: resolve(state.anchor),
       });
     }
   }
   const { selected, current, anchor } = state;
   const currentIndex = current === null ? -1 : (indexOf.get(current) ?? -1);
+
+  const restore = useCallback(
+    (snapshot: SelectionSnapshot<K>) => {
+      const kept = new Set([...snapshot.selected].filter((id) => indexOf.has(id)));
+      const active =
+        snapshot.current !== null && indexOf.has(snapshot.current)
+          ? snapshot.current
+          : (kept.values().next().value ?? null);
+      const from =
+        snapshot.anchor !== null && indexOf.has(snapshot.anchor) ? snapshot.anchor : active;
+      setState({ selected: kept, current: active, anchor: from });
+    },
+    [indexOf],
+  );
 
   const click = useCallback(
     (key: K, modifiers: ClickModifiers = {}) => {
@@ -238,6 +282,8 @@ export function useListSelection<K extends ListKey>({
     selected,
     count: selected.size,
     current,
+    anchor,
+    restore,
     currentIndex,
     isSelected,
     click,

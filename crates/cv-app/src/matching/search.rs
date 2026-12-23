@@ -6,7 +6,8 @@
 //! 1. An ID the item has, or one typed as a shortcut (`tt…`, `tmdb:…`, a provider URL), is looked
 //!    up directly and the hit counts as an exact match.
 //! 2. Otherwise the normalised title and year are searched; when that finds nothing and the title
-//!    starts with a four digit number, the search runs once more without it.
+//!    starts with a four digit number, the search runs once more without it. German metadata
+//!    searches then try spelling alternatives if there are still no hits.
 //! 3. The hits are scored with `cv-match`, best first.
 
 use cv_domain::ProviderIds;
@@ -25,6 +26,8 @@ pub struct FoundHits {
     pub by_id: bool,
     /// How many text searches were sent to the provider.
     pub searches: u64,
+    /// The spelling that returned hits when the literal search was empty.
+    pub alternative: Option<NormalizedQuery>,
 }
 
 fn search_query(media: MediaKind, query: &NormalizedQuery) -> SearchQuery {
@@ -64,6 +67,7 @@ pub async fn find_hits(
                     hits: vec![hit],
                     by_id: true,
                     searches: 0,
+                    alternative: None,
                 });
             }
             Ok(None) | Err(ProviderError::NotFound(_)) => {}
@@ -79,18 +83,34 @@ pub async fn find_hits(
     let mut hits = provider
         .search(&search_query(media, query), request)
         .await?;
-    if hits.is_empty()
-        && let Some(retry) = query.retry_without_leading_year()
-    {
-        searches += 1;
-        hits = provider
-            .search(&search_query(media, &retry), request)
-            .await?;
+    let mut alternative = None;
+    if hits.is_empty() {
+        let retry = query.retry_without_leading_year();
+        if let Some(retry) = &retry {
+            searches += 1;
+            hits = provider
+                .search(&search_query(media, retry), request)
+                .await?;
+        }
+        if hits.is_empty() {
+            let base = retry.as_ref().unwrap_or(query);
+            for spelling in base.german_spellings(&request.language) {
+                searches += 1;
+                hits = provider
+                    .search(&search_query(media, &spelling), request)
+                    .await?;
+                if !hits.is_empty() {
+                    alternative = Some(spelling);
+                    break;
+                }
+            }
+        }
     }
     Ok(FoundHits {
         hits,
         by_id: false,
         searches,
+        alternative,
     })
 }
 
@@ -133,6 +153,7 @@ pub async fn ranked_search(
     request: &RequestOptions,
 ) -> Result<Vec<Detailed>, ProviderError> {
     let found = find_hits(provider, media, query, known, request).await?;
+    let query = found.alternative.as_ref().unwrap_or(query);
     let ranked = rank_hits(query, &found.hits, evidence);
     let mut candidates: Vec<Candidate> = ranked.into_iter().map(|s| s.candidate).collect();
     let mut directors: Vec<(ProviderIds, String)> = Vec::new();
@@ -153,7 +174,8 @@ pub async fn ranked_search(
     let ranked = rank_candidates(query, candidates, evidence);
     Ok(ranked
         .into_iter()
-        .map(|scored| {
+        .map(|mut scored| {
+            scored.breakdown.matched_spelling = found.alternative.as_ref().map(|q| q.text.clone());
             let director = directors
                 .iter()
                 .find(|(ids, _)| *ids == scored.candidate.ids)

@@ -1,3 +1,4 @@
+import { sampleFilm, showcase } from "../images/showcase";
 import { syntheticLifecycle, syntheticLifecycleCounts } from "../lifecycle/syntheticLifecycle";
 import type { SyntheticLifecycleInput } from "../lifecycle/syntheticLifecycle";
 import {
@@ -121,32 +122,41 @@ function lifecycleInput(card: LibraryCard, index: number, show: boolean): Synthe
 /** The fixture item at `index` (0-based, in insertion order). */
 export function syntheticCard(index: number): LibraryCard {
   const h = mix(index + 1);
-  const title = titleOf(index);
-  const unmatched = h % 29 === 0;
+  const sample = import.meta.env.DEV && showcase ? sampleFilm(index) : null;
+  const title = sample?.title ?? titleOf(index);
+  const unmatched = !sample && h % 29 === 0;
   const hasPoster = !unmatched && h % 11 !== 0;
   const hash = THUMBHASHES[h % THUMBHASHES.length] ?? THUMBHASHES[0];
+  const year = sample?.year ?? 1960 + (h % 66);
   const card: LibraryCard = {
     id: String(index + 1),
     title,
     original_title: !unmatched && h % 6 === 0 ? `${title} (Original)` : "",
-    year: 1960 + (h % 66),
+    year,
     is_new: h % 17 === 0,
     needs_review: h % 23 === 0,
     lifecycle: null,
     unmatched,
     watched: h % 5 === 0,
-    file_name: `${title.replaceAll(" ", ".")}.${1960 + (h % 66)}.2160p.mkv`,
-    resolution: unmatched ? null : (RESOLUTIONS[h % RESOLUTIONS.length] ?? null),
+    file_name: `${title.replaceAll(" ", ".")}.${year}.2160p.mkv`,
+    resolution:
+      sample?.position === 0
+        ? "2160p"
+        : unmatched
+          ? null
+          : (RESOLUTIONS[h % RESOLUTIONS.length] ?? null),
     hdr: unmatched ? null : (HDR[h % HDR.length] ?? null),
     copies: 0,
     copies_total: 0,
-    poster: hasPoster
-      ? {
-          key: (h.toString(16) + mix(h).toString(16)).padEnd(32, "0").slice(0, 32),
-          thumbhash: hash,
-          ambient: null,
-        }
-      : null,
+    poster:
+      sample?.poster ??
+      (hasPoster
+        ? {
+            key: (h.toString(16) + mix(h).toString(16)).padEnd(32, "0").slice(0, 32),
+            thumbhash: hash,
+            ambient: null,
+          }
+        : null),
   };
   const copy = copyFixtureAt(index);
   if (copy !== undefined) {
@@ -253,7 +263,8 @@ export function syntheticRow(index: number, kind: LibraryKind = "movies"): Libra
   const g = mix(h);
   const matched = !card.unmatched;
   const height = card.resolution === null ? 0 : (HEIGHT[card.resolution] ?? 0);
-  const rating = matched && h % 9 !== 0 ? 3 + (g % 61) / 10 : null;
+  const sample = kind !== "shows" && import.meta.env.DEV && showcase ? sampleFilm(index) : null;
+  const rating = sample?.score ?? (matched && h % 9 !== 0 ? 3 + (g % 61) / 10 : null);
   const hasVideo = matched || h % 2 === 0;
   const fileSize = hasVideo ? (1 + (g % 70)) * 1_000_000_000 + (h % 1000) * 1_000_000 : 0;
   const show = kind === "shows";
@@ -279,7 +290,10 @@ export function syntheticRow(index: number, kind: LibraryKind = "movies"): Libra
     note: h % 31 === 0 ? "Check the subtitles" : "",
     locked: false,
     video_in_3d: h % 41 === 0,
-    date_added_ms: BASE_ADDED_MS + index * (DAY_MS / 6),
+    date_added_ms:
+      import.meta.env.DEV && showcase && sampleFilm(index)
+        ? Date.UTC(2026, 4, 1) - index * DAY_MS
+        : BASE_ADDED_MS + index * (DAY_MS / 6),
     top250: matched && h % 97 === 0 ? 1 + (g % 250) : 0,
     // The preferred rating is chosen below, so every row starts without one.
     rating: null,
@@ -365,6 +379,14 @@ function matchesChip(row: LibraryRow, chip: LibraryChip): boolean {
       break;
     case "new":
       matches = row.card.is_new;
+      break;
+    case "problems":
+      matches =
+        row.card.needs_review ||
+        (row.card.lifecycle?.flags.some(
+          (entry) => entry.kind === "not-matched" || entry.kind === "missing",
+        ) ??
+          false);
       break;
     case "review":
       matches = row.card.needs_review;
@@ -471,6 +493,7 @@ const SHARED_FILTERS: readonly FilterDef[] = [
   def("new", "New", "details", "flag"),
   def("locked", "Locked", "details", "flag"),
   def("date_added", "Date added", "details", "date"),
+  def("cast", "Cast and crew", "details", "text"),
   def("year", "Year", "details", "number"),
   def("certification", "Certification", "details", "multi"),
   def("edition", "Edition", "details", "multi"),
@@ -481,11 +504,19 @@ const SHARED_FILTERS: readonly FilterDef[] = [
   def("video_bitrate", "Video bitrate", "video", "number", "kbps"),
   def("video_container", "Container", "video", "multi"),
   def("hdr_format", "HDR format", "video", "multi"),
+  def("audio_language", "Audio language", "audio", "multi"),
   def("audio_codec", "Audio codec", "audio", "multi"),
   def("audio_stream_count", "Audio streams", "audio", "number"),
+  def("subtitle_language", "Subtitle language", "subtitles", "multi"),
+  def("subtitle_format", "Subtitle format", "subtitles", "multi"),
   def("subtitle_count", "Subtitle count", "subtitles", "number"),
   def("video_filesize", "Video file size", "files", "number", "MiB"),
   def("filename", "Any file name", "files", "text"),
+  def("path", "Path", "files", "text"),
+  def("data_source", "Data source", "details", "multi"),
+  def("missing_artwork", "Missing artwork", "artwork", "multi"),
+  def("missing_metadata", "Missing metadata", "metadata", "multi"),
+  def("missing_subtitles", "Missing subtitles", "subtitles", "flag"),
 ];
 
 /** The rating filters (`cv_db` facet ids): per source, in the units the source reports. */
@@ -508,8 +539,17 @@ const RATING_FILTERS: readonly FilterDef[] = [
 function syntheticCatalogue(kind: LibraryKind): readonly FilterDef[] {
   if (kind === "collections") return [];
   return kind === "shows"
-    ? [...SHARED_FILTERS, def("status", "Status", "details", "multi"), ...RATING_FILTERS]
-    : [...SHARED_FILTERS, ...RATING_FILTERS];
+    ? [
+        ...SHARED_FILTERS,
+        def("studio", "Studio", "details", "multi"),
+        def("status", "Status", "details", "multi"),
+        ...RATING_FILTERS,
+      ]
+    : [
+        ...SHARED_FILTERS,
+        def("production_company", "Production company", "details", "text"),
+        ...RATING_FILTERS,
+      ];
 }
 
 type Owned =
@@ -578,6 +618,22 @@ function ownedOf(row: LibraryRow, id: string): Owned | undefined {
       return row.hdr_formats.length === 0 && row.height > 0
         ? list("SDR")
         : list(...row.hdr_formats);
+    case "cast":
+      return list(Number(row.card.id) % 2 === 0 ? "Maya Patel" : "Lou Santos");
+    case "studio":
+    case "production_company":
+      return list(Number(row.card.id) % 3 === 0 ? "North Star" : "South Street Pictures");
+    case "audio_language":
+      return list(
+        ...(Number(row.card.id) % 2 ? ["eng", "fra", "deu"] : ["deu", "eng", "fra"]).slice(
+          0,
+          row.audio_streams,
+        ),
+      );
+    case "subtitle_language":
+      return list(...["eng", "fra", "deu"].slice(0, row.subtitle_streams));
+    case "subtitle_format":
+      return list(row.subtitle_streams ? "ass" : null, row.subtitle_files ? "srt" : null);
     case "audio_codec":
       return list(row.audio_codec);
     case "status":
@@ -618,6 +674,12 @@ function ownedOf(row: LibraryRow, id: string): Owned | undefined {
       return nativeRating("rogerebert", row.rogerebert_rating);
     case "rating_user":
       return { t: "num", value: row.user_rating };
+    case "path":
+      return list(row.path);
+    case "data_source":
+      return list(row.source_label);
+    case "missing_subtitles":
+      return { t: "flag", on: row.subtitle_streams === 0 && row.subtitle_files === 0 };
     case "filename":
       return list(row.filename);
     default:
@@ -681,7 +743,12 @@ function matchesFacet(row: LibraryRow, facet: LibraryFacet): boolean {
       break;
     case "list": {
       if (facet.values.length === 0) return true;
-      const has = (wanted: string) => owned.values.some((value) => sameText(value, wanted));
+      const has = (wanted: string) =>
+        owned.values.some((value) =>
+          ["path", "filename", "production_company", "cast"].includes(facet.id)
+            ? value.toLowerCase().includes(wanted.toLowerCase())
+            : sameText(value, wanted),
+        );
       matches = facet.mode === "all" ? facet.values.every(has) : facet.values.some(has);
       break;
     }
@@ -876,6 +943,7 @@ export function createSyntheticBackend(count: number): LibraryBackend {
       query.search,
       query.filters,
       query.facets ?? [],
+      query.groups ?? [],
       preferred,
       watchedVersion,
       copiesVersion(),
@@ -889,6 +957,7 @@ export function createSyntheticBackend(count: number): LibraryBackend {
         (row) =>
           matchesText(row, words) &&
           query.filters.every((chip) => matchesChip(row, chip)) &&
+          (query.groups ?? []).every((group) => group.some((rule) => matchesFacet(row, rule))) &&
           (query.facets ?? []).every((facet) => matchesFacet(row, facet)),
       );
       rows.sort((a, b) => compare(a, b, query));

@@ -475,6 +475,11 @@ fn every_table_sort_field_pages_the_same_as_it_windows() {
                     None => break,
                 }
             }
+            let selection = super::query::selection_index(&conn, &query).unwrap();
+            assert_eq!(
+                selection.iter().map(|entry| entry.0).collect::<Vec<_>>(),
+                by_cursor
+            );
             assert_eq!(by_cursor.len(), 14, "{field:?} {direction:?}");
             let window: Vec<ItemId> = list_items_at(&conn, &query, 0, 100)
                 .unwrap()
@@ -585,4 +590,32 @@ fn folder_sorts_by_the_folder_a_title_sits_in_and_size_by_total_bytes_with_none_
         titles_by(&conn, SortKey::asc(SortField::TotalFileSize)),
         ["In movies 4K", "On other drive", "In movies", "Empty"]
     );
+}
+
+#[test]
+fn size_queries_seek_by_owner_instead_of_scanning_all_files() {
+    let conn = memory_db();
+    for expression in [
+        super::size_totals::counted_size_sql("item.id"),
+        super::size_totals::recorded_size_sql("item.id").0,
+    ] {
+        let sql = format!("EXPLAIN QUERY PLAN SELECT item.id, {expression} FROM item");
+        let plan: Vec<String> = conn
+            .prepare(&sql)
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|detail| detail.starts_with("SEARCH m USING")
+                    && detail.contains("media_file_item")),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|detail| detail.starts_with("SCAN m ")),
+            "{plan:?}"
+        );
+    }
 }

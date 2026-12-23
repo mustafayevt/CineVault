@@ -252,6 +252,31 @@ describe("SegmentedControl", () => {
     expect(onChange).toHaveBeenCalledWith("audit");
   });
 
+  it("keeps heading destinations in one tab stop and wraps keyboard focus", async () => {
+    const change = vi.fn();
+    render(
+      <SegmentedControl
+        variant="heading"
+        aria-label="View"
+        options={options}
+        value="browse"
+        onChange={change}
+      />,
+    );
+    const first = screen.getByRole("button", { name: "Browse" });
+    const last = screen.getByRole("button", { name: "Audit" });
+    expect(first.tabIndex).toBe(0);
+    expect(last.tabIndex).toBe(-1);
+    first.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(change).toHaveBeenCalledWith("audit");
+    expect(last).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    expect(first).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    expect(last).toHaveFocus();
+  });
+
   it("marks the chosen segment with a raised thumb, never the accent", () => {
     render(
       <>

@@ -5,7 +5,7 @@
 //! (online, not deleted, with a video). The groups are computed on every read from one query, so
 //! a Scan, Scrape, edit, Delete or Undo needs no step of its own: the next read sees it.
 //!
-//! "Keep both" is the only thing stored (`copies_kept`): one set per decision with every member
+//! "Keep both" is the only decision stored (`copies_kept`): one set per decision with every member
 //! it covered. A group is kept while all its current members belong to one set, so a new copy
 //! opens it again and a copy that leaves does not.
 
@@ -54,7 +54,7 @@ struct Candidate {
 /// Every group of copies in the library, ordered by their oldest member, with its kept state.
 pub fn copy_groups(conn: &Connection) -> DbResult<Vec<CopyGroup>> {
     // Only movies that share a key with another one can be copies: SQLite narrows the library to
-    // them in one pass (every list page reads the groups), and the links are made below. The
+    // them in one pass, and the links are made below. The
     // keys fold case the way the links do, so no pair is lost.
     let mut stmt = conn.prepare_cached(
         "WITH e AS MATERIALIZED ( \
@@ -77,18 +77,67 @@ pub fn copy_groups(conn: &Connection) -> DbResult<Vec<CopyGroup>> {
          ORDER BY id",
     )?;
     let candidates = stmt
-        .query_map(params![id_key::TMDB, id_key::IMDB], |r| {
-            Ok(Candidate {
-                id: ItemId(r.get(0)?),
-                tmdb: r.get(1)?,
-                imdb: r.get(2)?,
-                title: r.get(3)?,
-                year: r.get(4)?,
-                edition: r.get(5)?,
-            })
-        })?
+        .query_map(params![id_key::TMDB, id_key::IMDB], candidate)?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut groups = group(&candidates);
+    groups_with_kept(conn, &candidates)
+}
+
+/// Follow only the provider and title keys reachable from this page, including links
+/// through off-page titles. Expand each distinct key just once (UNION, not UNION ALL).
+/// Eligibility, edition, conflicting IDs and ambiguous titles are decided exactly as
+/// for the full library. The result can include extra groups linked by a rejected key.
+pub(super) fn page_copy_groups(conn: &Connection, ids: &[ItemId]) -> DbResult<Vec<CopyGroup>> {
+    let ids = serde_json::to_string(&ids.iter().map(|id| id.0).collect::<Vec<_>>())?;
+    let mut stmt = conn.prepare_cached(
+        "WITH RECURSIVE reach(id, provider, value, year) AS (
+            SELECT value, NULL, NULL, NULL FROM json_each(?3)
+            UNION
+            SELECT NULL, e.provider, e.value, NULL
+            FROM reach r CROSS JOIN ext_id e ON e.item_id = r.id
+            WHERE e.provider IN (?1, ?2)
+            UNION
+            SELECT e.item_id, NULL, NULL, NULL
+            FROM reach r CROSS JOIN ext_id e ON e.provider = r.provider AND e.value = r.value
+            UNION
+            SELECT NULL, NULL, coalesce(k.copy_title, fold_copy_key(k.title)), k.year
+            FROM reach r CROSS JOIN item k ON k.id = r.id
+            WHERE k.kind = 'movie' AND k.year > 0 AND coalesce(k.copy_title, fold_copy_key(k.title)) <> ''
+            UNION
+            SELECT k.id, NULL, NULL, NULL
+            FROM reach r CROSS JOIN item k ON k.year = r.year AND k.copy_title = r.value
+            WHERE k.kind = 'movie' AND k.year > 0
+            UNION
+            SELECT k.id, NULL, NULL, NULL
+            FROM reach r CROSS JOIN item k ON k.year = r.year AND k.copy_title IS NULL
+            WHERE k.kind = 'movie' AND k.year > 0 AND fold_copy_key(k.title) = r.value
+        )
+        SELECT i.id, t.value, m.value, fold_copy_key(i.title), i.year, fold_copy_key(i.edition)
+        FROM reach r CROSS JOIN item i ON i.id = r.id
+        LEFT JOIN ext_id t ON t.item_id = i.id AND t.provider = ?1
+        LEFT JOIN ext_id m ON m.item_id = i.id AND m.provider = ?2
+        WHERE i.kind = 'movie' AND i.availability = 'online' AND i.trashed_entry IS NULL
+          AND EXISTS (SELECT 1 FROM media_file f WHERE f.item_id = i.id AND f.kind = 'video')
+        ORDER BY i.id",
+    )?;
+    let candidates = stmt
+        .query_map(params![id_key::TMDB, id_key::IMDB, ids], candidate)?
+        .collect::<Result<Vec<_>, _>>()?;
+    groups_with_kept(conn, &candidates)
+}
+
+fn candidate(r: &rusqlite::Row<'_>) -> rusqlite::Result<Candidate> {
+    Ok(Candidate {
+        id: ItemId(r.get(0)?),
+        tmdb: r.get(1)?,
+        imdb: r.get(2)?,
+        title: r.get(3)?,
+        year: r.get(4)?,
+        edition: r.get(5)?,
+    })
+}
+
+fn groups_with_kept(conn: &Connection, candidates: &[Candidate]) -> DbResult<Vec<CopyGroup>> {
+    let mut groups = group(candidates);
     if !groups.is_empty() {
         let kept = kept_sets(conn)?;
         for g in &mut groups {
@@ -355,6 +404,134 @@ mod tests {
             .into_iter()
             .map(|g| g.members)
             .collect()
+    }
+
+    fn check_pages(conn: &Connection, ids: &[ItemId]) {
+        let all = copy_groups(conn).unwrap();
+        for id in ids {
+            let page = page_copy_groups(conn, &[*id]).unwrap();
+            assert_eq!(
+                page.iter().find(|g| g.members.contains(id)),
+                all.iter().find(|g| g.members.contains(id)),
+                "group on the page of {id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pages_follow_links_beyond_the_page_and_preserve_ambiguity_and_kept_sets() {
+        let conn = memory_db();
+        let a = movie(&conn, "A", 2000, "", Some("1"), None);
+        let b = movie(&conn, "B", 2001, "", Some("1"), Some("tt2"));
+        let c = movie(&conn, "C", 2002, "", None, Some("tt2"));
+        let d = movie(&conn, " c ", 2002, "", None, None);
+        let e = movie(&conn, "B", 2001, "Director", Some("1"), Some("tt2"));
+        keep_set(&conn, &[a, b, c, d], 7).unwrap();
+        check_pages(&conn, &[a, b, c, d, e]);
+        let f = movie(&conn, "C", 2002, "", Some("2"), None);
+        let g = movie(&conn, "G", 2002, "", Some("3"), Some("tt2"));
+        check_pages(&conn, &[a, b, c, d, e, f, g]);
+        conn.execute("DELETE FROM media_file WHERE item_id=?1", [b.0])
+            .unwrap();
+        check_pages(&conn, &[a, b, c, d, e, f, g]);
+    }
+
+    #[test]
+    fn populated_v1_7_reopens_with_manual_fields_filenames_and_episode_orders_intact() {
+        use crate::schema::{self, MIGRATIONS};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("映画 – İğdır.db");
+        let mut conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let v17 = &MIGRATIONS[..MIGRATIONS.partition_point(|m| m.version <= 109)];
+        schema::migrate_with(&mut conn, v17).unwrap();
+        let a = movie(&conn, "Ångström", 1999, "", Some("42"), None);
+        let b = movie(&conn, "ångström", 1999, "", None, None);
+        conn.execute(
+            "UPDATE item SET locked=1, note='自分の編集 🎬' WHERE id=?1",
+            [a.0],
+        )
+        .unwrap();
+        conn.execute("UPDATE media_file SET directory='D:/映画/İğdır', filename='Ångström – 東京.mkv' WHERE item_id=?1", [a.0]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO item (id,kind,title) VALUES (101,'show','Сериал');
+            INSERT INTO item (id,kind,parent_id,title) VALUES (102,'episode',101,'Été');
+            INSERT INTO episode_number (item_id,ordering,season,episode) VALUES
+            (102,'aired',1,2), (102,'dvd',2,3);",
+        )
+        .unwrap();
+        drop(conn);
+        let report = crate::migrate::upgrade_file(&path, MIGRATIONS).unwrap();
+        assert_eq!((report.from, report.to), (109, schema::SCHEMA_VERSION));
+        let backup = Connection::open(report.backup.unwrap()).unwrap();
+        assert_eq!(schema::current_version(&backup).unwrap(), 109);
+        assert_eq!(
+            backup
+                .query_row("SELECT note FROM item WHERE id=?1", [a.0], |row| row
+                    .get::<_, String>(0))
+                .unwrap(),
+            "自分の編集 🎬"
+        );
+        let mut conn = Connection::open(path).unwrap();
+        assert_eq!(schema::migrate(&mut conn).unwrap(), schema::SCHEMA_VERSION);
+        let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM media_file m JOIN item i ON i.id=m.item_id WHERE i.locked=1 AND i.note='自分の編集 🎬' AND m.directory='D:/映画/İğdır' AND m.filename='Ångström – 東京.mkv'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM episode_number WHERE item_id=102 AND ((ordering='dvd' AND season=2 AND episode=3) OR (ordering='aired' AND season=1 AND episode=2))"
+            ),
+            2
+        );
+        assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+        assert_eq!(groups(&conn), vec![vec![a, b]]);
+        check_pages(&conn, &[a, b]);
+    }
+
+    #[test]
+    fn copy_lookup_upgrades_populated_libraries_and_tracks_edits() {
+        use crate::schema::{self, MIGRATIONS};
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let previous = MIGRATIONS
+            .iter()
+            .take_while(|m| m.version < 111)
+            .copied()
+            .collect::<Vec<_>>();
+        schema::migrate_with(&mut conn, &previous).unwrap();
+        let a = movie(&conn, " Ångström ", 1999, "", None, None);
+        let b = movie(&conn, "ångström", 1999, "", None, None);
+        assert_eq!(schema::migrate(&mut conn).unwrap(), 110);
+        assert_eq!(groups(&conn), vec![vec![a, b]]);
+        check_pages(&conn, &[a, b]);
+        for (name, year) in [
+            ("ÅNGSTRÖM", 0),
+            ("ÅNGSTRÖM", 1999),
+            ("Other", 1999),
+            ("Ångström", 1999),
+        ] {
+            conn.execute(
+                "UPDATE item SET title=?1,year=?2 WHERE id=?3",
+                params![name, year, b.0],
+            )
+            .unwrap();
+            check_pages(&conn, &[a, b]);
+        }
+        conn.execute("DELETE FROM item WHERE id=?1", [b.0]).unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM item WHERE copy_title = 'ångström'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        check_pages(&conn, &[a]);
     }
 
     #[test]

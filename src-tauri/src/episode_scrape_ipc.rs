@@ -6,6 +6,15 @@ use tauri::State;
 
 pub use cv_ipc::episode_scrape::*;
 
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_episode_edit(
+    state: State<'_, EpisodeScrapeState>,
+    id: String,
+) -> CommandResult<Vec<cv_ipc::edit::EditFieldDto>> {
+    cv_ipc::episode_scrape::preview_episode_edit(&state, id).await
+}
+
 /// Searches the episode list of a show by title. Fails with `not_available` when the provider has
 /// no list for the show, and `no_provider` when no provider is ready.
 #[tauri::command]

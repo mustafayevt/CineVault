@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::trash_bin::{
-    BinnedItem, FOLDER_PREFIX, NOT_IN_BIN, PATH_TAKEN, SendOutcome, SystemBin, SystemTrash, size_of,
+    BinnedItem, FOLDER_PREFIX, NOT_IN_BIN, PATH_TAKEN, SendOutcome, SystemBin, SystemTrash,
+    folder_place, size_of,
 };
 use crate::deleted_files::{DeletedFilesSource, DeletedMode};
 
@@ -146,12 +147,9 @@ impl SystemBin for PolicyBin {
                     };
                     let target = unused(&target);
                     let size = size_of(path);
-                    let moved = target
-                        .parent()
-                        .map_or(Ok(()), std::fs::create_dir_all)
-                        .and_then(|()| {
-                            cv_fs::retry("trash", path, || std::fs::rename(path, &target))
-                        });
+                    let moved = super::trash_bin::prepare_trash_target(&target).and_then(|()| {
+                        cv_fs::retry("trash", path, || std::fs::rename(path, &target))
+                    });
                     match moved {
                         Ok(()) => sent.push(BinnedItem {
                             original: path.to_string_lossy().into_owned(),
@@ -199,8 +197,8 @@ impl SystemBin for PolicyBin {
             if is_erased(item) {
                 continue;
             }
-            if let Some(place) = item.bin_id.strip_prefix(FOLDER_PREFIX) {
-                out[index] = Path::new(place).symlink_metadata().is_ok();
+            if item.bin_id.starts_with(FOLDER_PREFIX) {
+                out[index] = folder_place(item).is_some();
             } else {
                 system.push(index);
             }
@@ -229,10 +227,9 @@ impl SystemBin for PolicyBin {
             .partition(|item| item.bin_id.starts_with(FOLDER_PREFIX));
         let mut problems = Vec::new();
         for item in &folder {
-            let place = Path::new(item.bin_id.trim_start_matches(FOLDER_PREFIX));
             if Path::new(&item.original).symlink_metadata().is_ok() {
                 problems.push((item.original.clone(), PATH_TAKEN.to_owned()));
-            } else if place.symlink_metadata().is_err() {
+            } else if folder_place(item).is_none() {
                 problems.push((item.original.clone(), NOT_IN_BIN.to_owned()));
             }
         }
@@ -240,7 +237,10 @@ impl SystemBin for PolicyBin {
             return Err(problems);
         }
         for item in &folder {
-            let place = PathBuf::from(item.bin_id.trim_start_matches(FOLDER_PREFIX));
+            let Some(place) = folder_place(item) else {
+                problems.push((item.original.clone(), NOT_IN_BIN.to_owned()));
+                continue;
+            };
             let to = Path::new(&item.original);
             if let Some(parent) = to.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -334,6 +334,62 @@ mod tests {
         assert_eq!(bin.present(&binned.items), vec![true]);
         bin.restore(&binned.items).unwrap();
         assert!(path.is_file());
+    }
+
+    #[test]
+    fn a_redirected_custom_trash_batch_cannot_supply_a_replacement_for_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom = dir.path().join("MyTrash");
+        let bin = bin_with(
+            DeletedMode::Custom(custom.clone()),
+            FakeBin::new(dir.path()),
+        );
+        let root = dir.path().join("Movies");
+        let original = file(&root, "Heat/movie.nfo");
+        let sent = send_or_fallback(&bin, std::slice::from_ref(&original), &root, "b1").unwrap();
+        let place = folder_place(&sent.items[0]).unwrap();
+        let trash = cv_fs::volume::custom_trash_root(&custom);
+        let batch = std::fs::read_dir(&trash)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let suffix = place.strip_prefix(&batch).unwrap();
+        let saved = dir.path().join("saved");
+        let other = dir.path().join("unrelated");
+        std::fs::rename(&batch, &saved).unwrap();
+        let foreign = other.join(suffix);
+        std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+        std::fs::write(&foreign, b"external").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, &batch).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&batch)
+                .arg(&other)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(bin.present(&sent.items), vec![false]);
+        assert_eq!(present_all(&bin, &sent.items), vec![false]);
+        assert!(bin.restore(&sent.items).is_err());
+        assert!(restore_all(&bin, &sent.items).is_err());
+        assert!(!original.exists());
+        assert_eq!(std::fs::read(saved.join(suffix)).unwrap(), b"data");
+        assert_eq!(std::fs::read(foreign).unwrap(), b"external");
+
+        let linked = bin_with(DeletedMode::Custom(batch), FakeBin::new(dir.path()));
+        let second = file(&root, "Heat/second.nfo");
+        let refused = linked.send_tracked(std::slice::from_ref(&second));
+        assert!(refused.error.is_some());
+        assert!(refused.sent.is_empty());
+        assert!(second.is_file());
+        assert!(!cv_fs::volume::custom_trash_root(&other).exists());
     }
 
     #[test]

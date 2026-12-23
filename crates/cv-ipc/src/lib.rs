@@ -11,6 +11,7 @@
 pub mod actions;
 pub mod artwork;
 pub mod artwork_stream;
+pub mod backups;
 pub mod collections;
 pub mod commands;
 pub mod context;

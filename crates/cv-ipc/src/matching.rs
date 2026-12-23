@@ -174,6 +174,7 @@ impl MatchKindDto {
 #[serde(rename_all = "lowercase")]
 pub enum EvidenceKindDto {
     Title,
+    Spelling,
     Runtime,
     Language,
     Year,
@@ -204,6 +205,7 @@ impl From<EvidenceTick> for ReviewEvidenceTickDto {
         Self {
             kind: match tick.kind {
                 TickKind::Title => EvidenceKindDto::Title,
+                TickKind::Spelling => EvidenceKindDto::Spelling,
                 TickKind::Runtime => EvidenceKindDto::Runtime,
                 TickKind::Language => EvidenceKindDto::Language,
                 TickKind::Year => EvidenceKindDto::Year,
@@ -848,4 +850,22 @@ pub async fn undo_scrape(state: &MatchState, token: String) -> CommandResult<()>
         message: "That scrape cannot be undone.".to_owned(),
     })?;
     blocking(move || service.undo_scrape(token)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spelling_evidence_is_passed_as_text_for_the_ui_to_localize() {
+        let tick = ReviewEvidenceTickDto::from(EvidenceTick {
+            kind: TickKind::Spelling,
+            verdict: TickVerdict::Unknown,
+            text: "Bärenbrüder".to_owned(),
+        });
+        assert_eq!(
+            serde_json::to_value(tick).unwrap(),
+            serde_json::json!({"kind":"spelling", "verdict":"unknown", "text":"Bärenbrüder"})
+        );
+    }
 }

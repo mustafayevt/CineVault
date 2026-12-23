@@ -157,6 +157,34 @@ describe("the Wishlist model", () => {
     expect(draftProblem({ ...draft, maxSizeGb: "" })).toBeNull();
   });
 
+  it("keeps decimal GB thresholds when editing unrelated fields", () => {
+    const criteria = { ...ANY, minSize: 32_000_000, maxSize: 1_250_000_000 };
+    const draft = draftOf(defaultScope("movie", undefined, undefined), criteria, GB);
+    expect(draft).toMatchObject({ minSizeGb: "0.032", maxSizeGb: "1.25" });
+    expect(draftProblem(draft)).toBeNull();
+    expect(draftValue({ ...draft, hdr: true }, GB).criteria).toEqual({ ...criteria, hdr: true });
+  });
+
+  it.each(["base10", "base2"] as const)("re-saves byte-exact limits in %s", (base) => {
+    const unit = sizeUnitBytes(base);
+    const scope = defaultScope("movie", undefined, undefined);
+    for (const bytes of [
+      1,
+      32_000_000,
+      1_250_000_000,
+      unit - 1,
+      unit + 1,
+      2_147_483_647,
+      Number.MAX_SAFE_INTEGER - 1,
+    ]) {
+      const criteria = { ...ANY, minSize: bytes, maxSize: bytes };
+      const draft = draftOf(scope, criteria, unit);
+      expect(draft.minSizeGb).toMatch(/^\d+(?:\.\d+)?$/);
+      expect(draftProblem(draft)).toBeNull();
+      expect(draftValue(draft, unit).criteria).toEqual(criteria);
+    }
+  });
+
   it("names the scope and lists the newest entries first, done ones last", () => {
     const entry = (id: number, added: number, done: number | null): WishEntry => ({
       id,

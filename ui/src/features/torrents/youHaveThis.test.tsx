@@ -90,7 +90,11 @@ describe("Compare with yours", () => {
     expect(within(popover).getByTestId("compare-verdict")).toHaveTextContent(
       "Better picture, better audio, 2.5× the size",
     );
+    // Pointer events from the portal must never reach the release row and hand it off.
+    await user.dblClick(resolution);
+    await user.dblClick(popover);
     expect(backend.openMagnet).not.toHaveBeenCalled();
+    expect(backend.openTorrentFile).not.toHaveBeenCalled();
   });
 
   it("opens from the right-click menu too", async () => {
@@ -157,6 +161,11 @@ describe("Only better than mine", () => {
 });
 
 describe("a show against the episodes you have", () => {
+  it("keeps the requested episode visible beside the show, apart from library gaps", async () => {
+    await renderTorrents("/torrents?title=show:1&season=1&episode=2", spiedBackend());
+    expect(await screen.findByTestId("picked-title")).toHaveTextContent("S01E02");
+  });
+
   it("says what is held and missing, tags each release and filters the gaps", async () => {
     const user = userEvent.setup();
     await renderTorrents("/torrents?title=show:1&season=2", spiedBackend());
@@ -174,6 +183,15 @@ describe("a show against the episodes you have", () => {
     expect(within(named(/Severance\.S02E01\.2160p/)).getByTestId("show-mark")).toHaveTextContent(
       "Better",
     );
+    const pack = within(named(/Severance\.S02\.2160p/)).getByTestId("show-mark");
+    pack.focus();
+    await user.keyboard("{Enter}");
+    const details = await screen.findByRole("dialog", { name: "Episode coverage" });
+    expect(details).toHaveTextContent("S02E04–E10");
+    expect(details).toHaveTextContent("S02E01–E03");
+    expect(details).toHaveTextContent("None");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(pack).toHaveFocus());
     await user.click(within(card).getByRole("button", { name: "Find missing episodes" }));
     const chip = libraryChip("Fills a gap");
     expect(chip).toHaveAttribute("aria-pressed", "true");

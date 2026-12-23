@@ -67,19 +67,42 @@ export async function runNfoAction(kind: NfoActionKind, scope: NfoScope): Promis
     });
     return;
   }
-  if (result.changed > 0 || result.files_trashed > 0) refreshLibrary();
+  const conflicts = result.notes.filter((note) => note.code === "external_change");
+  if (kind === "read" || result.changed > 0 || result.files_trashed > 0 || conflicts.length > 0)
+    refreshLibrary();
 
   const token = result.token;
-  showToast({
-    message: summary(kind, result),
-    ...(token === null
-      ? {}
-      : {
-          undo: async () => {
-            await undoAction(token);
-          },
-        }),
-  });
+  if (token !== null || conflicts.length === 0)
+    showToast({
+      message: summary(kind, result),
+      ...(token === null
+        ? {}
+        : {
+            undo: async () => {
+              await undoAction(token);
+            },
+          }),
+    });
+
+  const conflict = conflicts[0];
+  if (
+    conflict &&
+    conflicts.length === 1 &&
+    scope.kind !== "everything" &&
+    conflict.revision !== null
+  ) {
+    const { item, label, revision } = conflict;
+    showToast({
+      message: t("nfo.conflict.one", { title: label }),
+      duration: null,
+      action: {
+        label: t("nfo.conflict.replace"),
+        onClick: () => void runNfoAction("rewrite", { kind: "reviewed", id: item, revision }),
+      },
+    });
+  } else if (conflicts.length > 0) {
+    showToast({ message: t("nfo.conflict.several"), tone: "error" });
+  }
 
   if (result.skipped + result.failed + result.kept_foreign > 0) {
     notify({

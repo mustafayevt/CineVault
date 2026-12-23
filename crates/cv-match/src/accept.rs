@@ -261,6 +261,7 @@ mod tests {
             breakdown: ScoreBreakdown {
                 similarity: score,
                 similarity_source: crate::score::SimilaritySource::Title,
+                matched_spelling: None,
                 year_penalty: 0.0,
                 poster_penalty: 0.0,
                 base: score,

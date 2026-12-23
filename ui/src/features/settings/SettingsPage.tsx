@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 
 import { t } from "../../i18n/catalog";
+import { useInterfaceLanguage } from "../../i18n/language";
 import { isServer } from "../../lib/transport";
+import { BackupsSection } from "../backups/BackupsSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { BrowserAccessSection } from "./BrowserAccessSection";
 import { DeletedFilesSection } from "./DeletedFilesSection";
@@ -32,6 +34,7 @@ const BASE_SECTIONS: readonly SectionDef[] = [
     Body: DeletedFilesSection,
   },
   { id: "torrents", label: () => t("settingsPage.torrents.title"), Body: TorrentSourcesSection },
+  { id: "backups", label: () => t("backups.title"), Body: BackupsSection },
   { id: "appearance", label: () => t("settingsPage.appearance.title"), Body: AppearanceSection },
   { id: "updates", label: () => t("settingsPage.updates.title"), Body: UpdatesSection },
 ];
@@ -79,10 +82,12 @@ const PIN_MS = 700;
  * that section, as the Rename page's "Edit in Settings" does.
  */
 export function SettingsPage() {
+  useInterfaceLanguage((state) => state.language);
   const { section: wanted } = useSearch({ strict: false }) as { section?: string };
   const [active, setActive] = useState<string>(sectionOf(wanted) ?? SECTIONS[0]?.id ?? "");
   const scroller = useRef<HTMLDivElement>(null);
   const pinnedUntil = useRef(0);
+  const followLink = useRef(false);
 
   const scrollTo = useCallback((id: string, instant: boolean) => {
     const el = scroller.current;
@@ -90,6 +95,7 @@ export function SettingsPage() {
     if (el === null || el === undefined || target === null || target === undefined) return;
     pinnedUntil.current = Date.now() + PIN_MS;
     setActive(id);
+    if (!instant) target.focus({ preventScroll: true });
     const reduced =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -103,8 +109,25 @@ export function SettingsPage() {
 
   useEffect(() => {
     const id = sectionOf(wanted);
-    if (id !== null) scrollTo(id, true);
+    const body = scroller.current?.firstElementChild;
+    if (id === null || !body) return;
+    // Loading providers, drives and backups changes the height above a deep link.
+    // Keep the requested section in view until the first deliberate interaction.
+    followLink.current = true;
+    scrollTo(id, true);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followLink.current) scrollTo(id, true);
+      else observer.disconnect();
+    });
+    observer.observe(body);
+    return () => observer.disconnect();
   }, [wanted, scrollTo]);
+
+  const stopFollowing = () => {
+    followLink.current = false;
+    pinnedUntil.current = 0;
+  };
 
   const onScroll = () => {
     const el = scroller.current;
@@ -134,10 +157,19 @@ export function SettingsPage() {
         entries={SECTIONS.map((section) => ({ id: section.id, label: section.label() }))}
         active={active}
         onSelect={(id) => {
+          stopFollowing();
           scrollTo(id, false);
         }}
       />
-      <div ref={scroller} onScroll={onScroll} className="min-w-0 flex-1 overflow-y-auto">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onWheel={stopFollowing}
+        onPointerDown={stopFollowing}
+        onKeyDownCapture={stopFollowing}
+        onTouchStart={stopFollowing}
+        className="min-w-0 flex-1 overflow-y-auto"
+      >
         <div className="flex max-w-[860px] flex-col gap-[26px] px-6 py-6 @max-[640px]/pane:px-4 @max-[640px]/pane:py-4">
           {SECTIONS.map(({ id, Body }) => (
             <Body key={id} />

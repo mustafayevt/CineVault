@@ -624,3 +624,16 @@ async fn the_program_runs_a_dry_run_alone_and_through_the_running_app() {
     let report: Value = serde_json::from_slice(&alone_again.stdout).unwrap();
     assert_eq!(report["forwarded"], false);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broken_lock_path_prevents_writing_an_otherwise_writable_library() {
+    let temp = TempDir::new().unwrap();
+    let location = location(temp.path());
+    let root = location.root().to_owned();
+    std::fs::create_dir_all(root.join(cv_app::owner::LOCK_FILE)).unwrap();
+    let failed = run(&env(location), &["movie", "-u"]).await;
+    assert_eq!(failed.code, 2);
+    assert!(failed.out.contains("could not lock"), "{}", failed.out);
+    assert!(!root.join("library.db").exists());
+    assert!(!root.join(cv_app::owner::OWNER_FILE).exists());
+}

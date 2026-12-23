@@ -606,6 +606,29 @@ async fn scraping_follows_the_shows_ordering() {
 // ---- one episode ------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn comparing_an_episode_leaves_the_library_untouched() {
+    let catalogue = Catalogue::new();
+    let library = Library::new(&catalogue.fixture);
+    let id = library.add("harbour.lights.s02e01.mkv", Some((2, 1)));
+    let before = library.item(id);
+    let item = library
+        .scraper()
+        .preview_episode(id, &catalogue, &request())
+        .await
+        .unwrap();
+    assert_eq!(item.core.title, "Second Light");
+    assert_eq!(library.item(id), before);
+    let unknown = library.add("quiet tide.mkv", None);
+    assert!(matches!(
+        library
+            .scraper()
+            .preview_episode(unknown, &catalogue, &request())
+            .await,
+        Err(EpisodeScrapeError::NoCounterpart)
+    ));
+}
+
+#[tokio::test]
 async fn one_episode_is_scraped_and_the_missing_list_is_left_alone() {
     let catalogue = Catalogue::new();
     let library = Library::new(&catalogue.fixture);

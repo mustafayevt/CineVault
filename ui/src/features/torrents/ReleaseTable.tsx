@@ -1,4 +1,4 @@
-import { Copy, Info, Scale, Send } from "lucide-react";
+import { Copy, Download, Info, Scale, Send } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
@@ -24,8 +24,6 @@ import { sourceText, tierOf } from "./releaseSort";
 import { copyMagnet, openRelease } from "./torrentActions";
 import type { SourceInfo, TorrentRelease } from "./torrentBackend";
 import { ageText, seedHealth } from "./torrentModel";
-
-import "./torrentsPage.css";
 
 interface ReleaseTableProps {
   releases: readonly TorrentRelease[];
@@ -56,7 +54,7 @@ interface ReleaseTableProps {
 }
 
 /** The actions column fits its buttons at every window width: they never shrink or clip. */
-export const SEND_COLUMN_WIDTH = 116;
+export const SEND_COLUMN_WIDTH = 64;
 export const ACTIONS_COLUMN_WIDTH = 148;
 
 /** Below this pane width (a tablet) the source and age are left out; the release says them. */
@@ -65,10 +63,44 @@ const NARROW_PANE = 860;
 const PHONE_PANE = 640;
 const NARROW_HIDDEN: readonly string[] = ["source", "age"];
 const PHONE_HIDDEN: readonly string[] = ["quality", "seeders", "source", "age"];
-/** The actions column of a phone: the Send icon alone. */
-const PHONE_ACTIONS_WIDTH = 52;
-/** A phone row holds the name over its marks. */
-const PHONE_ROW_HEIGHT = 52;
+/** One touch button and the table edge inset. Details adds a second button and a 4px gap. */
+const PHONE_ACTIONS_WIDTH = 40 + 16;
+
+// React bubbles events from portals into the row. Reading a popover (even double-clicking
+// its padding), or pressing a nested button, must never trigger a torrent hand-off.
+const isRowClick = (event: MouseEvent) =>
+  event.target instanceof Element &&
+  event.currentTarget.contains(event.target) &&
+  event.target.closest("button") === null;
+
+function SendRelease({
+  release,
+  phone,
+  feed,
+}: {
+  release: TorrentRelease;
+  phone: boolean;
+  feed: boolean;
+}) {
+  const props = {
+    icon: Download,
+    tabIndex: -1,
+    "aria-label": t("torrentsPage.send"),
+    title: t(feed ? "torrentsPage.send.tipFeed" : "torrentsPage.send.tip"),
+    className: cx("tr-send", !phone && (feed ? "px-1!" : "size-(--h-btn) p-0!")),
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      void openRelease(release);
+    },
+    onDoubleClick: (event: MouseEvent<HTMLButtonElement>) => event.stopPropagation(),
+  };
+  if (phone) return <IconButton {...props} />;
+  return (
+    <Button {...props} variant="ghost">
+      <span className={feed ? undefined : "sr-only"}>{t("torrentsPage.send.short")}</span>
+    </Button>
+  );
+}
 
 interface CompareProps {
   release: TorrentRelease;
@@ -87,7 +119,7 @@ function Compare({ release, owned, open, onOpenChange }: CompareProps) {
   const label = t(`torrentsPage.cmp.${verdict}`);
   const why = reasonOf(verdict, owned, release);
   return (
-    <span className="ml-2 shrink-0">
+    <span className="shrink-0">
       <Popover
         aria-label={t("torrentsPage.cmp.title")}
         open={open}
@@ -101,7 +133,7 @@ function Compare({ release, owned, open, onOpenChange }: CompareProps) {
             title={why}
             aria-label={`${label}. ${t("torrentsPage.cmp.open")}`}
             data-testid="compare-tag"
-            className="flex cursor-pointer rounded-(--r-4) border-0 bg-transparent p-0"
+            className="flex min-h-(--h-btn) cursor-pointer items-center rounded-(--r-4) border-0 bg-transparent p-0 hover:underline aria-expanded:underline"
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
           >
@@ -166,16 +198,18 @@ export function ReleaseTable({
   // In the feed one plain click opens the details panel (again, too, after it was closed);
   // Ctrl/Shift-clicks only extend the selection, as in every other table.
   const selection = useMemo(() => {
-    if (onDetails === undefined) return listSelection;
     return {
       ...listSelection,
       itemProps: (key: string) => {
         const props = listSelection.itemProps(key);
         return {
-          ...props,
+          onDoubleClick: (event: MouseEvent) => {
+            if (isRowClick(event)) props.onDoubleClick(event);
+          },
           onClick: (event: MouseEvent) => {
+            if (!isRowClick(event)) return;
             props.onClick(event);
-            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (!onDetails || event.ctrlKey || event.metaKey || event.shiftKey) return;
             const release = byId.get(key);
             if (release !== undefined) onDetails(release);
           },
@@ -189,6 +223,7 @@ export function ReleaseTable({
     if (only !== undefined) onSelectOne?.(only);
   }, [only, onSelectOne]);
 
+  const compareColumn = owned !== null && (pane === null || pane >= 960);
   const columns = useMemo<TableColumn<TorrentRelease>[]>(
     () => [
       {
@@ -205,39 +240,58 @@ export function ReleaseTable({
         width: 200,
         minWidth: 160,
         grow: true,
-        cell: (release) =>
-          phone ? (
-            // A phone has no room for a line of marks after the name: they go under it, after
-            // the quality.
-            <span className="flex min-w-0 flex-col gap-1">
-              <span className="cv-selectable min-w-0 truncate font-mono text-(length:--fs-13)">
-                {release.name}
-              </span>
+        cell: (release) => {
+          const name = (
+            <span
+              title={release.name}
+              className="cv-selectable min-w-0 grow truncate font-mono text-(length:--fs-13)"
+            >
+              {release.name}
+            </span>
+          );
+          const marks = (
+            <>
+              {nameExtra?.(release)}
+              {owned && !compareColumn && (
+                <span className="ml-2 shrink-0">
+                  <Compare
+                    release={release}
+                    owned={owned}
+                    open={comparing === release.id}
+                    onOpenChange={(open) => setComparing(open ? release.id : null)}
+                  />
+                </span>
+              )}
+            </>
+          );
+          return phone ? (
+            <span className="flex min-w-0 flex-col">
+              {name}
               <span className="flex min-w-0 items-center overflow-hidden">
                 <QualityBadge quality={tierOf(release)} />
-                {nameExtra?.(release)}
-                <Compare
-                  release={release}
-                  owned={owned}
-                  open={comparing === release.id}
-                  onOpenChange={(open) => setComparing(open ? release.id : null)}
-                />
+                {marks}
               </span>
             </span>
           ) : (
             <span className="flex min-w-0 items-center">
-              <span className="cv-selectable min-w-0 truncate font-mono text-(length:--fs-13)">
-                {release.name}
-              </span>
-              {nameExtra?.(release)}
-              <Compare
-                release={release}
-                owned={owned}
-                open={comparing === release.id}
-                onOpenChange={(open) => setComparing(open ? release.id : null)}
-              />
+              {name}
+              {marks}
             </span>
-          ),
+          );
+        },
+      },
+      {
+        id: "compare",
+        label: t("copies.tabs.compare"),
+        width: 124,
+        cell: (release) => (
+          <Compare
+            release={release}
+            owned={owned}
+            open={comparing === release.id}
+            onOpenChange={(open) => setComparing(open ? release.id : null)}
+          />
+        ),
       },
       {
         id: "size",
@@ -274,7 +328,14 @@ export function ReleaseTable({
         label: t("torrentsPage.col.source"),
         width: 120,
         sortable: true,
-        cell: (release) => <span className="text-text-2">{sourceText(release, sources)}</span>,
+        cell: (release) => {
+          const source = sourceText(release, sources);
+          return (
+            <span title={source} className="text-text-2">
+              {source}
+            </span>
+          );
+        },
       },
       {
         id: "age",
@@ -289,7 +350,7 @@ export function ReleaseTable({
         label: t("torrentsPage.actions"),
         header: <span className="sr-only">{t("torrentsPage.actions")}</span>,
         width: phone
-          ? PHONE_ACTIONS_WIDTH + (onDetails === undefined ? 0 : 36)
+          ? PHONE_ACTIONS_WIDTH + (onDetails === undefined ? 0 : 44)
           : onDetails === undefined
             ? SEND_COLUMN_WIDTH
             : ACTIONS_COLUMN_WIDTH,
@@ -312,31 +373,27 @@ export function ReleaseTable({
                 onDoubleClick={(event) => event.stopPropagation()}
               />
             )}
-            <Button
-              icon={Send}
-              tabIndex={-1}
-              aria-label={t("torrentsPage.send")}
-              title={t(
-                onDetails === undefined ? "torrentsPage.send.tip" : "torrentsPage.send.tipFeed",
-              )}
-              className="tr-send"
-              onClick={(event) => {
-                event.stopPropagation();
-                void openRelease(release);
-              }}
-              onDoubleClick={(event) => event.stopPropagation()}
-            >
-              {phone ? null : t("torrentsPage.send.short")}
-            </Button>
+            <SendRelease release={release} phone={phone} feed={onDetails !== undefined} />
           </span>
         ),
       },
     ],
-    [owned, sources, format, onDetails, qualitySortable, nameExtra, phone, comparing],
+    [
+      owned,
+      sources,
+      format,
+      onDetails,
+      qualitySortable,
+      nameExtra,
+      phone,
+      comparing,
+      compareColumn,
+    ],
   );
   const shownColumns = useMemo(() => {
     const kept = columns.filter(
       (column) =>
+        (column.id !== "compare" || compareColumn) &&
         hiddenColumns?.has(column.id) !== true &&
         !(phone ? PHONE_HIDDEN : narrow ? NARROW_HIDDEN : []).includes(column.id),
     );
@@ -356,7 +413,7 @@ export function ReleaseTable({
           }
         : column,
     );
-  }, [columns, hiddenColumns, narrow, phone, pane]);
+  }, [columns, hiddenColumns, narrow, phone, pane, compareColumn]);
 
   const menu = (
     <>
@@ -422,13 +479,13 @@ export function ReleaseTable({
         rowKey={(release) => release.id}
         columns={shownColumns}
         selection={selection}
-        storageKey={storageKey}
-        {...(phone ? { rowHeight: PHONE_ROW_HEIGHT } : {})}
+        storageKey={phone ? `${storageKey}-phone` : storageKey}
+        rowHeight={phone ? 64 : 54}
         {...(onVisibleRange === undefined ? {} : { onVisibleRange })}
         sort={sort}
         onSortChange={onSort}
         menu={menu}
-        className="min-h-0 flex-1"
+        className={cx("tr-results min-h-0 flex-1", hiddenColumns && "tr-beside-panel")}
       />
     </div>
   );

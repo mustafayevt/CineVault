@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { showToast } from "../toasts/toastStore";
+import { indexerContacts } from "./sourceContacts";
 import { currentTorrentBackend } from "./torrentBackend";
 import type { IndexerInfo, IndexerManagerAccess, IndexerServiceStatus } from "./torrentBackend";
 
@@ -21,6 +22,7 @@ interface IndexerService {
   /** `null` until the first answer. */
   status: IndexerServiceStatus | null;
   indexers: readonly IndexerInfo[];
+  lastSuccess: ReadonlyMap<string, number>;
   /** A command is under way. */
   working: boolean;
   /** Reads the service and its indexers now. */
@@ -48,12 +50,17 @@ export function useIndexerService(): IndexerService {
   const [indexers, setIndexers] = useState<readonly IndexerInfo[]>([]);
   const [working, setWorking] = useState(false);
   const alive = useRef(true);
+  const latest = useRef<symbol | null>(null);
+  const [lastSuccess, setLastSuccess] = useState<ReadonlyMap<string, number>>(new Map());
 
   const refresh = useCallback(async () => {
+    const request = Symbol();
+    latest.current = request;
     try {
       const backend = currentTorrentBackend();
       const [next, rows] = await Promise.all([backend.indexerStatus(), backend.indexers()]);
-      if (!alive.current) return;
+      if (!alive.current || request !== latest.current) return;
+      setLastSuccess(indexerContacts(rows));
       setStatus(next);
       setIndexers(rows);
     } catch {
@@ -75,6 +82,7 @@ export function useIndexerService(): IndexerService {
     );
     return () => {
       alive.current = false;
+      latest.current = null;
       window.clearTimeout(first);
       window.clearInterval(timer);
     };
@@ -99,6 +107,7 @@ export function useIndexerService(): IndexerService {
   return {
     status,
     indexers,
+    lastSuccess,
     working,
     refresh,
     download: async () => {

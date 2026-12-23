@@ -15,6 +15,9 @@
 //! Both answer with the `total` for the query, which sizes the scroll area before any row is loaded.
 //! Reads run on a blocking thread and never write.
 
+mod gaps;
+pub use gaps::*;
+
 use std::sync::Arc;
 
 use cv_app::hero_audio::hero_audio;
@@ -248,6 +251,8 @@ pub enum LibraryChipFieldDto {
     Title,
     OriginalTitle,
     SortTitle,
+    // Any of the lifecycle flags in the Problems menu, before sorting and pagination.
+    Problems,
 }
 
 /// One filter chip: a field, its value(s) and whether it is negated.
@@ -278,6 +283,10 @@ pub struct LibraryQueryDto {
     #[serde(default)]
     #[specta(optional)]
     pub facets: Vec<LibraryFacetDto>,
+    /// Each group is required. A title can match any condition in the group.
+    #[serde(default)]
+    #[specta(optional)]
+    pub groups: Vec<Vec<LibraryFacetDto>>,
     /// The preferred rating source (`imdb`, `tmdb`, ...). The "rating" column, the rating sort and
     /// the `rating` chip use it, falling back to the next available source for a title without
     /// one. Omitted means the default source.
@@ -411,6 +420,9 @@ impl LibraryChipDto {
         }
         let positive = match self.field {
             F::Review => Some(context.lifecycle("needs-review")),
+            F::Problems => Some(Filter::or(
+                ["needs-review", "not-matched", "missing"].map(|key| context.lifecycle(key)),
+            )),
             F::NotMatched => Some(context.lifecycle("not-matched")),
             F::RenamePending => Some(context.lifecycle("rename-pending")),
             F::Missing => Some(context.lifecycle("missing")),
@@ -521,6 +533,27 @@ impl LibraryQueryDto {
         );
         for facet in &self.facets {
             filters.push(Filter::Facet(facet.to_condition()?));
+        }
+        let invalid = || LibraryCommandError {
+            code: "bad_filter".to_owned(),
+            message: "Choose between one and 32 complete filter conditions.".to_owned(),
+        };
+        if self.groups.len() > 32 || self.groups.iter().map(Vec::len).sum::<usize>() > 32 {
+            return Err(invalid());
+        }
+        for group in &self.groups {
+            if group.is_empty() {
+                return Err(invalid());
+            }
+            let mut alternatives = Vec::with_capacity(group.len());
+            for facet in group {
+                let condition = facet.to_condition()?;
+                if !condition.has_input() || facet.values.len() > 32 {
+                    return Err(invalid());
+                }
+                alternatives.push(Filter::Facet(condition));
+            }
+            filters.push(Filter::or(alternatives));
         }
         if !filters.is_empty() {
             query = query.filter(Filter::and(filters));
@@ -875,6 +908,21 @@ impl LibraryReader {
         })
     }
 
+    /// Ordered title IDs and counted sizes for range selection and select all.
+    pub fn selection_index(
+        &self,
+        query: &LibraryQueryDto,
+    ) -> Result<Vec<(String, f64)>, LibraryCommandError> {
+        let query = self.item_query(query)?;
+        let entries = self
+            .db
+            .read(|conn| cv_db::repo::query::selection_index(conn, &query))?;
+        Ok(entries
+            .into_iter()
+            .map(|(id, bytes)| (id.0.to_string(), exact(bytes)))
+            .collect())
+    }
+
     /// Rows `offset..offset + limit` with every table column, and the total. Blocking.
     pub fn rows_window(
         &self,
@@ -1221,6 +1269,14 @@ pub async fn list_library_rows(
     blocking(move || reader.rows_window(&query, offset, limit)).await
 }
 
+/// Ordered title IDs and counted sizes for bulk selection.
+pub async fn list_library_index(
+    reader: LibraryReader,
+    query: LibraryQueryDto,
+) -> Result<Vec<(String, f64)>, LibraryCommandError> {
+    blocking(move || reader.selection_index(&query)).await
+}
+
 /// The filters of the full catalogue that exist for a library, in picker order.
 pub fn library_filter_catalogue(kind: LibraryKindDto) -> Vec<FilterDefDto> {
     filter_catalogue(kind)
@@ -1321,6 +1377,7 @@ mod tests {
             search: String::new(),
             filters: Vec::new(),
             facets: Vec::new(),
+            groups: Vec::new(),
             rating_source: None,
         }
     }
@@ -1576,6 +1633,15 @@ mod tests {
             },
         ];
         let window = f.reader().rows_window(&by_year, 0, 10).unwrap();
+        let index = f.reader().selection_index(&by_year).unwrap();
+        assert_eq!(
+            index,
+            window
+                .items
+                .iter()
+                .map(|row| (row.card.id.clone(), row.total_file_size))
+                .collect::<Vec<_>>()
+        );
 
         assert_eq!(window.total, 3);
         let titles: Vec<&str> = window.items.iter().map(|r| r.card.title.as_str()).collect();
@@ -1954,6 +2020,10 @@ mod tests {
         })
         .unwrap();
 
+        assert_eq!(
+            titles_of(&f, vec![chip(F::Problems)]),
+            ["Heat", "Skipped", "Uncertain"]
+        );
         assert_eq!(titles_of(&f, vec![chip(F::Review)]), ["Uncertain"]);
         assert_eq!(titles_of(&f, vec![chip(F::NotMatched)]), ["Skipped"]);
         assert_eq!(titles_of(&f, vec![chip(F::Missing)]), ["Heat"]);
@@ -2136,6 +2206,24 @@ mod tests {
             negated: true,
             ..resolution
         };
+        let year = |number| LibraryFacetDto {
+            number: Some(number),
+            ..facet("year")
+        };
+        let mut grouped = query();
+        grouped.groups = vec![vec![year(1995.), year(1998.)], vec![not_uhd.clone()]];
+        assert_eq!(titles(&grouped), ["Ronin"]);
+        assert_eq!(reader.selection_index(&grouped).unwrap().len(), 1);
+        grouped.groups = vec![vec![facet("year")]];
+        assert_eq!(
+            reader.window(&grouped, 0, 10).unwrap_err().code,
+            "bad_filter"
+        );
+        grouped.groups = vec![vec![year(1995.); 33]];
+        assert_eq!(
+            reader.window(&grouped, 0, 10).unwrap_err().code,
+            "bad_filter"
+        );
         assert_eq!(titles(&with(vec![not_uhd])), ["Ronin", "Thief"]);
 
         // A number filter with an operator, next to an older chip and the quick search.

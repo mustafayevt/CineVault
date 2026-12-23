@@ -4,6 +4,7 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { Button } from "../../components/Button";
 import { PlaceholderPoster } from "../../components/PlaceholderPoster";
 import { Skeleton } from "../../components/Skeleton";
+import { WorkspaceToolbar } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { CachedImage } from "../images/CachedImage";
 import { currentCollectionBackend } from "../library/collectionBackend";
@@ -39,11 +40,7 @@ interface HeaderProps {
 /** The header of the artwork picker: the title's poster, what is picked and for whom, and Done. */
 function PickerHeader({ subject, onDone }: HeaderProps) {
   return (
-    <div className="relative flex h-12 shrink-0 items-center gap-2.5 px-6 @max-[640px]/pane:px-4">
-      <span
-        aria-hidden="true"
-        className="absolute right-6 bottom-0 left-6 h-px bg-line-section @max-[640px]/pane:right-4 @max-[640px]/pane:left-4"
-      />
+    <WorkspaceToolbar>
       <HeaderPoster subject={subject} />
       <h1
         title={t("artworkPicker.title.tip")}
@@ -54,7 +51,7 @@ function PickerHeader({ subject, onDone }: HeaderProps) {
       <Button variant="ghost" shortcut="Esc" onClick={onDone}>
         {t("artworkPicker.done")}
       </Button>
-    </div>
+    </WorkspaceToolbar>
   );
 }
 

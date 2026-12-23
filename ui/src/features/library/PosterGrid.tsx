@@ -1,17 +1,23 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent } from "react";
 
 import { ContextMenu } from "../../components/ContextMenu";
 import { PosterTile } from "../../components/PosterTile";
 import { Skeleton } from "../../components/Skeleton";
 import { t } from "../../i18n/catalog";
-import { CachedImage } from "../images/CachedImage";
+import { LibraryPoster } from "./LibraryPoster";
 import { usePreferOriginalTitle } from "./displayTitle";
 import { gridGeometry, POSTER_SIZES } from "./gridGeometry";
 import { useLibraryStore } from "./libraryStore";
-import { cardTitle, problemNote, qualityTier, stageBadgeOf, yearText } from "./titleFacts";
-import type { LibraryRow } from "./libraryBackend";
+import {
+  cardTitle,
+  problemNote,
+  qualityTier,
+  ratingText,
+  stageBadgeOf,
+  yearText,
+} from "./titleFacts";
 import type { ListViewProps } from "./viewTypes";
 import "./library.css";
 
@@ -23,25 +29,9 @@ interface PosterGridProps extends ListViewProps {
   onColumns: (columns: number) => void;
 }
 
-/** The artwork over its ThumbHash preview, or undefined so the tile draws the generated poster. */
-function posterNode(row: LibraryRow): ReactNode | undefined {
-  const poster = row.card.poster;
-  if (poster === null) return undefined;
-  return (
-    <CachedImage
-      imageKey={poster.key}
-      size="grid"
-      alt=""
-      thumbhash={poster.thumbhash}
-      ambient={poster.ambient}
-      className="size-full"
-    />
-  );
-}
-
 /**
  * The poster grid: virtualised rows of `PosterTile`s on the 24px
- * inset, seven across at 1440 wide. Click selects, Ctrl and Shift extend, double-click and Enter
+ * inset, six across at 1440 wide. Click selects, Ctrl and Shift extend, double-click and Enter
  * open; the arrow keys move the current poster (a keyboard-only ring), and the right-click menu
  * is the one of the selection bar. Rows have one fixed height, so scrolling is arithmetic.
  */
@@ -73,7 +63,11 @@ export function PosterGrid({
   const chosenSize = useLibraryStore((store) => store.posterSize);
   // A phone has no poster size control: two posters across, whatever the desktop chose.
   const posterSize = fit === "phone" ? "m" : chosenSize;
-  const { columns, cellWidth, rowHeight } = gridGeometry(width, POSTER_SIZES[posterSize]);
+  const { columns, cellWidth, rowHeight } = gridGeometry(
+    width,
+    fit === "phone" && width < 390 ? POSTER_SIZES.s : POSTER_SIZES[posterSize],
+    fit === "phone" ? 16 : undefined,
+  );
   const total = listing.total;
   const rowCount = Math.ceil(total / columns);
 
@@ -85,6 +79,7 @@ export function PosterGrid({
     estimateSize: () => rowHeight,
     overscan: ROW_OVERSCAN,
     paddingEnd: bottomRoom,
+    scrollPaddingEnd: bottomRoom,
   });
   const items = virtualizer.getVirtualItems();
   const firstRow = items[0]?.index ?? 0;
@@ -113,14 +108,27 @@ export function PosterGrid({
   }, [posterSize, columns, virtualizer]);
   // Declared after the effect above, so that one still sees the top title of the previous layout.
   useEffect(() => {
-    topIndex.current = firstRow * columns;
+    // The first rendered row includes preloaded rows above the viewport.
+    topIndex.current = Math.floor((scrollRef.current?.scrollTop ?? 0) / rowHeight) * columns;
   });
 
   const currentIndex = selection.currentIndex;
+  const previousIndex = useRef(-1);
   useEffect(() => {
-    if (currentIndex >= 0) virtualizer.scrollToIndex(Math.floor(currentIndex / columns));
+    if (
+      currentIndex >= 0 &&
+      (previousIndex.current !== currentIndex || document.activeElement === scrollRef.current)
+    ) {
+      virtualizer.scrollToIndex(Math.floor(currentIndex / columns));
+    }
+    previousIndex.current = currentIndex;
   }, [currentIndex, columns, virtualizer]);
 
+  const currentShown =
+    currentIndex >= 0 &&
+    currentIndex >= firstRow * columns &&
+    currentIndex < (lastRow + 1) * columns &&
+    listing.rowAt(currentIndex) !== undefined;
   const keyOf = (index: number) => listing.keys[index];
   const tileId = (index: number) => `poster-${index}`;
 
@@ -144,11 +152,12 @@ export function PosterGrid({
       aria-busy={listing.loading}
       data-testid="poster-scroll"
       data-rows={rowCount}
+      data-current-shown={currentShown}
       data-columns={columns}
-      aria-activedescendant={currentIndex >= 0 ? tileId(currentIndex) : undefined}
+      aria-activedescendant={currentShown ? tileId(currentIndex) : undefined}
       tabIndex={0}
       onKeyDown={onKeyDown}
-      className="cv-poster-grid min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 pt-1.5 outline-none select-none"
+      className="cv-poster-grid min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 pt-1.5 outline-none select-none @max-[640px]/pane:px-4"
     >
       {total === 0 && !listing.loading ? (
         empty
@@ -182,18 +191,17 @@ export function PosterGrid({
                 const quality = qualityTier(card.resolution);
                 const note = problemNote(card);
                 const pointer = selection.itemProps(key);
-                const art = posterNode(row);
                 const current = index === currentIndex;
                 return (
                   <div
                     key={key}
-                    id={tileId(index)}
                     data-index={index}
                     data-id={key}
                     data-current={current ? "true" : undefined}
                     className="cv-poster-cell min-w-0"
                   >
                     <PosterTile
+                      id={tileId(index)}
                       title={name}
                       year={yearText(card.year)}
                       {...(quality === null ? {} : { quality })}
@@ -202,7 +210,22 @@ export function PosterGrid({
                       {...(note === null ? {} : { stageLabel: note })}
                       selected={selection.isSelected(key)}
                       {...(card.copies > 0 ? { copies: card.copies } : {})}
-                      {...(art === undefined ? {} : { poster: art })}
+                      poster={
+                        <LibraryPoster
+                          title={name}
+                          poster={card.poster}
+                          size="grid"
+                          reserveBadge={card.copies > 0}
+                        />
+                      }
+                      {...(row.rating == null || note !== null
+                        ? {}
+                        : {
+                            rating: {
+                              value: ratingText(row),
+                              source: row.rating_source ?? t("library.column.rating"),
+                            },
+                          })}
                       tabIndex={-1}
                       onClick={(event) => {
                         scrollRef.current?.focus();

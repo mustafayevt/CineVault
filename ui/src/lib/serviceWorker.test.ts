@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { registerServiceWorker } from "./serviceWorker";
+import { registerServiceWorker, serverUpdated } from "./serviceWorker";
 import type { ServiceWorkerHost } from "./serviceWorker";
 
 function host(over: Partial<ServiceWorkerHost> = {}) {
@@ -23,7 +23,24 @@ describe("registering the service worker", () => {
   it("registers in the browser version over HTTPS", () => {
     const { host: h, register } = host();
     expect(registerServiceWorker(h)).toBe(true);
-    expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/" });
+    expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" });
+  });
+
+  it("offers to reload an older page only when the server reports a different build", async () => {
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { headers: { "X-CineVault-Build": "v1" } }))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(new Response(null, { headers: { "X-CineVault-Build": "v2" } }));
+    expect(await serverUpdated("v1", check)).toBe(false);
+    expect(await serverUpdated("v1", check)).toBe(false);
+    expect(await serverUpdated("v1", check)).toBe(true);
+    expect(check).toHaveBeenCalledWith("/sw.js", {
+      method: "HEAD",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+    });
   });
 
   it("does not register over plain HTTP, in the desktop app or without service workers", () => {
@@ -66,16 +83,34 @@ class FakeCache {
 
 const ORIGIN = "https://nas.example";
 let online = true;
+// A network response keeps its basic type when cloned for Cache Storage. The Response
+// constructor alone creates a "default" response and drops test property overrides on clone.
+function networkResponse(response: Response): Response {
+  const clone = response.clone.bind(response);
+  return Object.defineProperties(response, {
+    type: { value: "basic" },
+    clone: { value: () => networkResponse(clone()) },
+  });
+}
+
 const fetchFake = vi.fn((request: Request) =>
   online
     ? Promise.resolve(
-        Object.defineProperty(new Response(`body of ${request.url}`), "type", { value: "basic" }),
+        networkResponse(
+          new Response(`body of ${request.url}`, {
+            headers: {
+              "content-type": request.url.endsWith(".js") ? "text/javascript" : "text/html",
+              "cache-control": request.url.endsWith(".js")
+                ? "public, max-age=31536000, immutable"
+                : "public, max-age=86400",
+            },
+          }),
+        ),
       )
     : Promise.reject(new TypeError("Failed to fetch")),
 );
 
-function loadWorker() {
-  const stores = new Map<string, FakeCache>();
+function loadWorker(build = "v1", stores = new Map<string, FakeCache>()) {
   const listeners = new Map<string, (event: unknown) => void>();
   const caches = {
     open: (name: string) => {
@@ -88,6 +123,7 @@ function loadWorker() {
       stores.get(options.cacheName)?.match(request) ?? Promise.resolve(undefined),
   };
   const self = {
+    __CINEVAULT_BUILD__: build,
     location: new URL(`${ORIGIN}/sw.js`),
     addEventListener: (type: string, handler: (event: unknown) => void) =>
       listeners.set(type, handler),
@@ -125,13 +161,42 @@ describe("the service worker", () => {
     const worker = loadWorker();
     await worker.lifecycle("install");
     await worker.lifecycle("activate");
-    expect(await (await worker.request("/assets/index-abc123.js"))?.text()).toBe(
-      `body of ${ORIGIN}/assets/index-abc123.js`,
+    expect(await (await worker.request("/assets/index-abc12345.js"))?.text()).toBe(
+      `body of ${ORIGIN}/assets/index-abc12345.js`,
     );
     online = false;
-    expect(await (await worker.request("/assets/index-abc123.js"))?.text()).toBe(
-      `body of ${ORIGIN}/assets/index-abc123.js`,
+    expect(await (await worker.request("/assets/index-abc12345.js"))?.text()).toBe(
+      `body of ${ORIGIN}/assets/index-abc12345.js`,
     );
+  });
+
+  it("does not cache an HTML fallback in place of an old script", async () => {
+    online = true;
+    const worker = loadWorker();
+    const path = "/assets/old-abcdABCD.js";
+    fetchFake.mockResolvedValueOnce(
+      Object.defineProperty(
+        new Response("<html></html>", { headers: { "content-type": "text/html; charset=utf-8" } }),
+        "type",
+        { value: "basic" },
+      ),
+    );
+    await worker.request(path);
+    expect(await (await worker.request(path))?.text()).toBe(`body of ${ORIGIN}${path}`);
+  });
+
+  it("evicts HTML cached by an earlier worker at the bundle URL", async () => {
+    online = true;
+    const worker = loadWorker();
+    const path = "/assets/old-abcdABCD.js";
+    const previous = new FakeCache();
+    previous.entries.set(
+      ORIGIN + path,
+      new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+    );
+    worker.stores.set("cinevault-assets-v1", previous);
+    expect(await (await worker.request(path))?.text()).toBe(`body of ${ORIGIN}${path}`);
+    expect(await previous.entries.get(ORIGIN + path)?.text()).toBe(`body of ${ORIGIN}${path}`);
   });
 
   it("shows the offline page for a page the server can't answer", async () => {
@@ -157,14 +222,72 @@ describe("the service worker", () => {
     expect(stored).toEqual([`${ORIGIN}/offline.html`]);
   });
 
+  it("avoids credentialed requests, private responses, query strings and unversioned files", async () => {
+    online = true;
+    const worker = loadWorker();
+    await worker.lifecycle("install");
+    expect(fetchFake.mock.lastCall?.[0].credentials).toBe("omit");
+    expect(await worker.request("/assets/user.js")).toBeNull();
+    expect(await worker.request("/assets/main-01234567.js?user=1")).toBeNull();
+    expect(await worker.request("/api/media/1/0")).toBeNull();
+    fetchFake.mockResolvedValueOnce(
+      Object.defineProperty(
+        new Response("private", {
+          headers: {
+            "content-type": "text/javascript",
+            "cache-control": "private, no-store",
+          },
+        }),
+        "type",
+        { value: "basic" },
+      ),
+    );
+    await worker.request("/assets/main-01234567.js");
+    expect(fetchFake.mock.lastCall?.[0].credentials).toBe("omit");
+    expect(worker.stores.get("cinevault-assets-v1")?.entries.size).toBe(0);
+  });
+
+  it("replaces the old assets and offline page together after a successful upgrade", async () => {
+    online = true;
+    const old = loadWorker();
+    await old.lifecycle("install");
+    await old.request("/assets/first-12345678.js");
+    const next = loadWorker("v2", old.stores);
+    await next.lifecycle("install");
+    expect(next.stores.has("cinevault-offline-v1")).toBe(true);
+    await next.lifecycle("activate");
+    await next.request("/assets/second-12345678.js");
+    expect([...next.stores.keys()].sort()).toEqual(["cinevault-assets-v2", "cinevault-offline-v2"]);
+    online = false;
+    const page = await next.request("/", { mode: "navigate" });
+    expect(await page?.text()).toBe(`body of ${ORIGIN}/offline.html`);
+  });
+
+  it("preserves the last offline page if the new server returns a private page at install", async () => {
+    online = true;
+    const old = loadWorker();
+    await old.lifecycle("install");
+    const next = loadWorker("v2", old.stores);
+    fetchFake.mockResolvedValueOnce(
+      new Response("private", {
+        headers: { "content-type": "text/html", "cache-control": "private" },
+      }),
+    );
+    await expect(next.lifecycle("install")).rejects.toThrow();
+    online = false;
+    const page = await old.request("/", { mode: "navigate" });
+    expect(await page?.text()).toBe(`body of ${ORIGIN}/offline.html`);
+  });
+
   it("drops the files of old builds once there are many", async () => {
     online = true;
     const worker = loadWorker();
-    for (let n = 0; n < 90; n += 1) await worker.request(`/assets/chunk-${n}.js`);
+    for (let n = 0; n < 90; n += 1)
+      await worker.request(`/assets/chunk-${String(n).padStart(8, "0")}.js`);
     const assets = worker.stores.get("cinevault-assets-v1");
     expect(assets?.entries.size).toBe(80);
-    expect(assets?.entries.has(`${ORIGIN}/assets/chunk-0.js`)).toBe(false);
-    expect(assets?.entries.has(`${ORIGIN}/assets/chunk-89.js`)).toBe(true);
+    expect(assets?.entries.has(`${ORIGIN}/assets/chunk-00000000.js`)).toBe(false);
+    expect(assets?.entries.has(`${ORIGIN}/assets/chunk-00000089.js`)).toBe(true);
   });
 
   it("removes caches of an earlier worker version when it takes over", async () => {

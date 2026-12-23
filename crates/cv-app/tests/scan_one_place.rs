@@ -167,3 +167,38 @@ async fn a_title_whose_library_folder_was_removed_cannot_be_scanned_alone() {
             .is_none()
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scan_again_in_a_shared_movie_folder_leaves_siblings_for_the_folder_scan() {
+    let temp = TempDir::new().unwrap();
+    let services = boot(temp.path());
+    let movies = temp.path().join("movies");
+    put(&movies.join("Films/Alien (1979).mkv"));
+    put(&movies.join("Films/Heat (1995).mkv"));
+    let source = add_source(&services, SourceKind::Movie, &movies);
+    services
+        .scan()
+        .rescan_all()
+        .unwrap()
+        .handle
+        .job
+        .wait()
+        .await;
+    let alien = movie_id(&services, "Alien");
+    let heat = movie_id(&services, "Heat");
+    std::fs::remove_file(movies.join("Films/Heat (1995).mkv")).unwrap();
+    std::fs::write(movies.join("Films/Ronin (1998).mkv"), "different video").unwrap();
+    put(&movies.join("Films/Alien (1979).en.srt"));
+    let run = services.scan().rescan_title(alien).unwrap().unwrap();
+    run.handle.job.wait().await;
+    let reports = run.handle.reports();
+    assert_eq!(reports[0].scanned_items, vec![alien]);
+    assert!(reports[0].new_items.is_empty());
+    assert_eq!(reports[0].stats.files_added, 1);
+    assert_eq!(availability(&services, heat), "online");
+    let run = services.scan().scan_folder(source).unwrap().unwrap();
+    run.handle.job.wait().await;
+    movie_id(&services, "Ronin");
+    assert_eq!(availability(&services, heat), "missing");
+    services.shutdown();
+}

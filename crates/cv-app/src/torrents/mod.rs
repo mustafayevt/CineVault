@@ -630,16 +630,13 @@ impl TorrentService {
     pub async fn fetch_torrent_file(&self, url: &str) -> Result<TorrentDownload, SourceError> {
         self.ensure_accepted()
             .map_err(|e| SourceError::BadAnswer(e.to_string()))?;
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err(SourceError::BadAnswer(
-                "That address is not usable.".to_owned(),
-            ));
-        }
+        let url = cv_torrent::model::web_page(url)
+            .ok_or_else(|| SourceError::BadAnswer("That address is not usable.".to_owned()))?;
         let client = self.http().ok_or_else(|| {
             SourceError::Unreachable("the torrent client did not start".to_owned())
         })?;
         let response = SourceHttp::new(client, "download")
-            .get_raw(url, &[])
+            .get_raw(&url, &[])
             .await?;
         // The indexer service's download address answers a magnet-only site with a redirect to
         // the magnet link; there is no file, so the link is the answer.

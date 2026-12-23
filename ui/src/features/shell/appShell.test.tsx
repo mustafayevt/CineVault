@@ -61,15 +61,12 @@ function renderShell(
 }
 
 describe("the app frame", () => {
-  it("floats the sidebar panel inside an 8px gutter, with the page flat on the window ground", async () => {
+  it("anchors a full-height sidebar beside the page on the window ground", async () => {
     renderShell();
     const panel = await screen.findByRole("navigation", { name: "Main" });
-    // The gutter is the panel wrapper's padding on every side: 8px above, left, below and to
-    // the content.
-    expect(panel.parentElement?.className).toContain("p-(--gutter)");
-    expect(panel.className).toContain("rounded-(--r-14)");
-    expect(panel.className).toContain("bg-surface-floating");
-    expect(panel.className).toContain("shadow-floating");
+    expect(panel.parentElement).toBe(screen.getByTestId("app-frame"));
+    expect(panel).toHaveClass("h-full", "w-[224px]", "border-r");
+    expect(panel).not.toHaveClass("shadow-floating");
     expect(screen.getByTestId("app-frame").className).toContain("bg-surface-window");
     const main = screen.getByRole("main");
     expect(main.className).not.toMatch(/bg-|shadow|rounded/);
@@ -80,7 +77,7 @@ describe("the app frame", () => {
     renderShell();
     const row = await screen.findByTestId("title-row");
     expect(row).toHaveAttribute("data-tauri-drag-region");
-    expect(row.className).toContain("h-[38px]");
+    expect(row.className).toContain("h-[61px]");
     expect(screen.getByRole("navigation", { name: "Main" })).not.toContainElement(row);
   });
 
@@ -126,5 +123,36 @@ describe("the app frame", () => {
     const region = screen.getByRole("region", { name: "Toasts" });
     await waitFor(() => expect(region).toHaveTextContent("Saved 2 posters"));
     expect(region.className).toContain("right-4");
+  });
+});
+
+describe("command palette", () => {
+  it.each(["windows", "macos"] as const)("navigates from the keyboard on %s", async (platform) => {
+    const user = userEvent.setup();
+    renderShell(platform);
+    await screen.findByTestId("title-row");
+    await user.keyboard(platform === "macos" ? "{Meta>}k{/Meta}" : "{Control>}k{/Control}");
+    const field = await screen.findByRole("combobox", { name: "Find a page, view or action" });
+    expect(field).toHaveFocus();
+    await user.keyboard("dri{Enter}");
+    expect(await screen.findByText("Page /drives")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("wraps the selection and returns focus on cancel", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const button = await screen.findByRole("button", { name: "Command palette" });
+    await user.click(button);
+    const field = await screen.findByRole("combobox", { name: "Find a page, view or action" });
+    await user.keyboard("{ArrowUp}");
+    expect(field).toHaveAttribute(
+      "aria-activedescendant",
+      screen.getAllByRole("option").at(-1)?.id,
+    );
+    await user.keyboard("zzzz{Enter}");
+    expect(screen.getByText("No matching commands")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(screen.getByText("Page /library")).toBeVisible();
   });
 });

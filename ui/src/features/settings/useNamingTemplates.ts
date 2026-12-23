@@ -74,13 +74,17 @@ export function useNamingTemplates(): NamingTemplates {
   const [problems, setProblems] = useState<Texts>({});
   // The templates the examples are drawn from: the saved ones plus the valid texts being edited.
   const [edited, setEdited] = useState<Partial<PatternsDto>>({});
-  const timers = useRef<Partial<Record<NamingField, number>>>({});
+  const timers = useRef(new Map<NamingField, { timer: number; flush: () => void }>());
   const saving = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     const pending = timers.current;
     return () => {
-      for (const timer of Object.values(pending)) window.clearTimeout(timer);
+      // A route change can beat the debounce. Save valid drafts in edit order.
+      for (const { timer, flush } of pending.values()) {
+        window.clearTimeout(timer);
+        flush();
+      }
     };
   }, []);
 
@@ -95,7 +99,11 @@ export function useNamingTemplates(): NamingTemplates {
       const profile = activeRef.current;
       if (profile === undefined) return;
       if (profile.patterns[field] === engine) {
-        setTexts((current) => omit(current, field));
+        setTexts((current) =>
+          current[field] !== undefined && toEngine(current[field], tokensOf(field)) === engine
+            ? omit(current, field)
+            : current,
+        );
         setEdited((current) => omit(current, field));
         return;
       }
@@ -104,9 +112,17 @@ export function useNamingTemplates(): NamingTemplates {
         const saved: OrganizeProfilesDto = profile.builtin
           ? await backend.saveProfile("Custom", profile.id, patterns)
           : await backend.updateProfile(profile.id, patterns);
+        // React may already have unmounted. A second queued save needs the
+        // newly created custom profile, including the first field's edit.
+        activeRef.current =
+          saved.profiles.find((profile) => profile.id === saved.active) ?? saved.profiles[0];
         client.setQueryData(PROFILES_KEY, saved);
         await client.invalidateQueries({ queryKey: RENAME_KEY });
-        setTexts((current) => omit(current, field));
+        setTexts((current) =>
+          current[field] !== undefined && toEngine(current[field], tokensOf(field)) === engine
+            ? omit(current, field)
+            : current,
+        );
         setEdited((current) => omit(current, field));
       } catch (error) {
         setProblem(field, messageOf(error));
@@ -131,9 +147,7 @@ export function useNamingTemplates(): NamingTemplates {
       }
       setProblem(field, null);
       setEdited((current) => ({ ...current, [field]: engine }));
-      // Saves run one after another, so the last change is the one that stays.
-      saving.current = saving.current.then(() => save(field, engine));
-      await saving.current;
+      await save(field, engine);
     },
     [backend, save, setProblem],
   );
@@ -141,12 +155,19 @@ export function useNamingTemplates(): NamingTemplates {
   const change = useCallback(
     (field: NamingField, text: string, now = false) => {
       setTexts((current) => ({ ...current, [field]: text }));
-      window.clearTimeout(timers.current[field]);
+      const pending = timers.current;
+      window.clearTimeout(pending.get(field)?.timer);
+      pending.delete(field);
       const refusal = displayProblem(text, tokensOf(field));
       setProblem(field, refusal);
       if (refusal !== null) return;
-      if (now) void commit(field, text);
-      else timers.current[field] = window.setTimeout(() => void commit(field, text), SAVE_DELAY_MS);
+      const flush = () => {
+        pending.delete(field);
+        // Serialise validation as well as persistence so slow answers cannot win.
+        saving.current = saving.current.then(() => commit(field, text));
+      };
+      if (now) flush();
+      else pending.set(field, { timer: window.setTimeout(flush, SAVE_DELAY_MS), flush });
     },
     [commit, setProblem],
   );
@@ -154,12 +175,16 @@ export function useNamingTemplates(): NamingTemplates {
   const choose = useCallback(
     async (id: string, discard?: string) => {
       // What was typed but not saved yet is dropped with the old style.
-      for (const timer of Object.values(timers.current)) window.clearTimeout(timer);
-      timers.current = {};
+      for (const { timer } of timers.current.values()) window.clearTimeout(timer);
+      timers.current.clear();
       try {
         await saving.current;
         let saved = await backend.selectProfile(id);
         if (discard !== undefined && discard !== id) saved = await backend.deleteProfile(discard);
+        // React may already have unmounted. A second queued save needs the
+        // newly created custom profile, including the first field's edit.
+        activeRef.current =
+          saved.profiles.find((profile) => profile.id === saved.active) ?? saved.profiles[0];
         client.setQueryData(PROFILES_KEY, saved);
         setTexts({});
         setProblems({});

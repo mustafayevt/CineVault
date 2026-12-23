@@ -7,6 +7,8 @@ import type {
   EditKind,
   EditTarget,
   EditValue,
+  EpisodeEdit,
+  EpisodeEditSaved,
   ItemEdit,
 } from "./editBackend";
 import { sameValue } from "./editModel";
@@ -199,6 +201,7 @@ function episodeSeed(id: string): Seed[] {
     ["note", text(d.note)],
     ["user_rating", num(d.user_rating)],
     ["ids", ids(d.ids)],
+    ["ratings", ratings(d.ratings)],
     ["numbers", { type: "numbers", numbers: d.numbers }],
     ["cast", people(d.credits.concat(d.guests), true)],
     ["crew", people(d.credits, false)],
@@ -272,6 +275,50 @@ export function createSyntheticEditBackend(): EditBackend {
     }
     return stored;
   };
+  const apply = (stored: Stored, changes: readonly EditField[]) => {
+    for (const change of changes) {
+      const reason = refusal(change);
+      if (reason !== null) throw new EditRequestError("invalid", reason, change.key);
+    }
+    const changed: string[] = [];
+    const previous: EditField[] = [];
+    for (const change of changes) {
+      const before = stored.fields.get(change.key);
+      if (before !== undefined && sameValue(before.value, change.value)) continue;
+      previous.push(before ?? { key: change.key, value: empty(), lock: null });
+      stored.fields.set(change.key, {
+        key: change.key,
+        value: change.value,
+        lock: lockOf(change.key),
+      });
+      changed.push(change.key);
+    }
+    return {
+      changed,
+      previous,
+      nfo_files_written: changed.length > 0 ? 1 : 0,
+      nfo_problem: null,
+    };
+  };
+  const saveEpisodes = async (edits: EpisodeEdit[]): Promise<EpisodeEditSaved[]> => {
+    // Stage the complete batch before replacing any fixture, just as the database does.
+    const staged = edits.map(({ id, changes, protect, unprotect }) => {
+      const previous = find({ id, kind: "episode" });
+      const next = {
+        ...previous,
+        fields: new Map(previous.fields),
+        locked: new Set(previous.locked),
+      };
+      const saved = apply(next, changes);
+      const added_locks = protect.filter((lock) => !previous.locked.has(lock));
+      const removed_locks = unprotect.filter((lock) => previous.locked.has(lock));
+      for (const lock of added_locks) next.locked.add(lock);
+      for (const lock of removed_locks) next.locked.delete(lock);
+      return { id, next, report: { saved, added_locks, removed_locks } };
+    });
+    for (const { id, next } of staged) items.set("episode:" + id, next);
+    return staged.map((entry) => entry.report);
+  };
   return {
     load: (target) =>
       Promise.resolve().then((): ItemEdit => {
@@ -287,30 +334,18 @@ export function createSyntheticEditBackend(): EditBackend {
     save: (target, changes) =>
       Promise.resolve().then(() => {
         const stored = find(target);
-        for (const change of changes) {
-          const reason = refusal(change);
-          if (reason !== null) throw new EditRequestError("invalid", reason, change.key);
-        }
-        const changed: string[] = [];
-        const previous: EditField[] = [];
-        for (const change of changes) {
-          const before = stored.fields.get(change.key);
-          if (before !== undefined && sameValue(before.value, change.value)) continue;
-          previous.push(before ?? { key: change.key, value: empty(), lock: null });
-          stored.fields.set(change.key, {
-            key: change.key,
-            value: change.value,
-            lock: lockOf(change.key),
-          });
-          changed.push(change.key);
-        }
-        return {
-          changed,
-          previous,
-          nfo_files_written: changed.length > 0 ? 1 : 0,
-          nfo_problem: null,
-        };
+        return apply(stored, changes);
       }),
+    previewEpisode: async (id) =>
+      episodeSeed(id)
+        .map(([key, value]) => ({ key, value, lock: lockOf(key) }))
+        .filter((field) => field.lock !== null),
+    saveEpisodes,
+    saveEpisode: async (edit) => {
+      const [report] = await saveEpisodes([edit]);
+      if (!report) throw new Error("No episode saved");
+      return report;
+    },
     setFieldLock: (target, lockKey, locked) =>
       Promise.resolve().then(() => {
         const stored = find(target);

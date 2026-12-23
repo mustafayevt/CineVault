@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use super::paths::NfoTargets;
 use super::report::{ActionKind, ActionReport, FileOutcome, SkipReason, UndoSummary, UnitReport};
 use super::retention::{self, PruneReport, RetentionPolicy};
+use super::revision::{Change, Observed};
 use super::settings::NfoSettings;
 use super::time::local_now;
 
@@ -102,10 +103,15 @@ struct ActionRecord {
     /// [`crate::title_guard`]). Empty in records written before it was kept.
     #[serde(default)]
     titles: Vec<ItemId>,
+    #[serde(default)]
+    revisions: Vec<Change>,
 }
 
 /// The state of one running action.
 pub(crate) struct Run {
+    pub(super) db: Arc<Database>,
+    pub(super) revisions: Vec<Change>,
+    pub(super) reviewed: Option<(ItemId, String)>,
     /// The action's token, also the batch name of the originals it keeps in a trash folder.
     pub token: String,
     pub settings: NfoSettings,
@@ -233,7 +239,31 @@ impl NfoService {
         scope: &NfoScope,
         settings: &NfoSettings,
     ) -> Result<ActionReport, NfoError> {
+        self.rewrite_with(scope, settings, None)
+    }
+
+    /// Explicitly replace one reviewed unit, provided its candidate files still match the review.
+    pub fn rewrite_reviewed(
+        &self,
+        item: ItemId,
+        revision: String,
+        settings: &NfoSettings,
+    ) -> Result<ActionReport, NfoError> {
+        self.rewrite_with(
+            &NfoScope::Items(vec![item]),
+            settings,
+            Some((item, revision)),
+        )
+    }
+
+    fn rewrite_with(
+        &self,
+        scope: &NfoScope,
+        settings: &NfoSettings,
+        reviewed: Option<(ItemId, String)>,
+    ) -> Result<ActionReport, NfoError> {
         let (token, mut run) = self.start(settings);
+        run.reviewed = reviewed;
         let plan = self.plan(scope, &mut run.units)?;
         for id in &plan.movies {
             self.rewrite_movie(&mut run, *id);
@@ -374,7 +404,7 @@ impl NfoService {
     /// Fails when the token is unknown or was used already, or the record cannot be read. Files
     /// and items that changed since are not an error: they are listed in the summary.
     pub fn undo(&self, token: &str) -> Result<UndoSummary, NfoError> {
-        let mut record = self.load_record(token)?;
+        let record = self.load_record(token)?;
         if record.undone {
             return Err(NfoError::AlreadyUndone);
         }
@@ -398,28 +428,47 @@ impl NfoService {
             ));
         }
 
-        for change in record.items.iter().rev() {
-            let id = change.after.id;
-            let before = change.before.clone();
-            let after = change.after.clone();
-            let outcome = self.db.write(move |tx| {
-                let Some(id) = id else { return Ok(false) };
-                if get_item(tx, id)?.as_ref() != Some(&after) {
-                    return Ok(false);
+        let restored_files: BTreeSet<_> = files
+            .steps
+            .iter()
+            .filter(|step| step.restored)
+            .map(|step| cv_fs::paths::key(&step.path))
+            .collect();
+        // Restore the imported values and their observations together. An automatic write
+        // must never see old metadata with the just-accepted external version.
+        let (mut record, summary) = self.db.write(move |tx| {
+            let mut restored_items = BTreeSet::new();
+            for change in record.items.iter().rev() {
+                if let Some(id) = change.after.id
+                    && get_item(tx, id)?.as_ref() == Some(&change.after)
+                {
+                    update_item(tx, &change.before)?;
+                    restored_items.insert(id);
+                    summary.restored += 1;
+                } else {
+                    summary.skipped.push(format!(
+                        "{}: changed since the action",
+                        change.after.core.title
+                    ));
                 }
-                update_item(tx, &before)?;
-                Ok(true)
-            })?;
-            if outcome {
-                summary.restored += 1;
-            } else {
-                summary.skipped.push(format!(
-                    "{}: changed since the action",
-                    change.after.core.title
-                ));
             }
-        }
 
+            for change in record.revisions.iter().rev() {
+                // Older read records lack item IDs. On partial undo, protect all their
+                // still-matching observations if any imported metadata went back.
+                let read_restored = record.kind == ActionKind::Read
+                    && !restored_items.is_empty()
+                    && (change.read_items.is_empty()
+                        || change
+                            .read_items
+                            .iter()
+                            .any(|id| restored_items.contains(id)));
+                if read_restored || restored_files.contains(&change.path) {
+                    change.undo(tx)?;
+                }
+            }
+            Ok((record, summary))
+        })?;
         record.undone = true;
         self.save_record(&record)?;
         Ok(summary)
@@ -434,6 +483,9 @@ impl NfoService {
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let token = format!("nfo-{ms}-{n}");
         let run = Run {
+            db: Arc::clone(&self.db),
+            revisions: Vec::new(),
+            reviewed: None,
             token: token.clone(),
             settings: settings.stamped(&local_now()),
             journal: Journal::new(self.undo_dir.join(&token).join("files")),
@@ -454,6 +506,7 @@ impl NfoService {
             kind,
             created: local_now(),
             journal: run.journal,
+            revisions: run.revisions,
             items: run.changes,
             undone: false,
             titles,
@@ -656,12 +709,17 @@ impl NfoService {
     }
 
     /// Stores changed items in one transaction and remembers the values for undo.
-    pub(crate) fn commit(&self, run: &mut Run, changed: Vec<(Item, Item)>) -> Result<(), NfoError> {
-        if changed.is_empty() {
+    pub(super) fn commit(
+        &self,
+        run: &mut Run,
+        changed: Vec<(Item, Item)>,
+        observed: Vec<(Observed, Vec<ItemId>)>,
+    ) -> Result<(), NfoError> {
+        if changed.is_empty() && observed.is_empty() {
             return Ok(());
         }
         let news: Vec<Item> = changed.iter().map(|(_, new)| new.clone()).collect();
-        let afters = self.db.write(move |tx| {
+        let (afters, revisions) = self.db.write(move |tx| {
             let mut out = Vec::with_capacity(news.len());
             for item in &news {
                 update_item(tx, item)?;
@@ -671,8 +729,13 @@ impl NfoService {
                     out.push(stored);
                 }
             }
-            Ok(out)
+            let revisions = observed
+                .into_iter()
+                .map(|(o, items)| o.save(tx, items))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((out, revisions))
         })?;
+        run.revisions.extend(revisions);
         for ((before, _), after) in changed.into_iter().zip(afters) {
             run.changes.push(ItemChange { before, after });
         }
@@ -681,22 +744,22 @@ impl NfoService {
 }
 
 /// What an existing NFO of an item is.
-pub(crate) enum Found {
+pub(super) enum Found {
     /// The text of the first managed candidate.
-    Managed(String),
+    Managed(String, Observed),
     /// A candidate exists, but it is not a managed NFO.
     NotManaged,
     None,
 }
 
 /// Finds the NFO to read: the first managed candidate, writing names first.
-pub(crate) fn find_nfo(targets: &NfoTargets) -> Found {
+pub(super) fn find_nfo(targets: &NfoTargets) -> Found {
     let mut foreign = false;
     for path in &targets.candidates {
         match classify_nfo_file(path) {
             Ok(NfoOwnership::Managed) => {
                 if let Ok(bytes) = fs::read(path) {
-                    return Found::Managed(decode_nfo_bytes(&bytes));
+                    return Found::Managed(decode_nfo_bytes(&bytes), Observed::read(path, &bytes));
                 }
             }
             Ok(NfoOwnership::Missing) | Err(_) => {}
@@ -713,7 +776,7 @@ pub(crate) fn find_nfo(targets: &NfoTargets) -> Found {
 /// The text of the first managed candidate, for the values a rewrite carries over.
 pub(crate) fn old_text(targets: &NfoTargets) -> Option<String> {
     match find_nfo(targets) {
-        Found::Managed(text) => Some(text),
+        Found::Managed(text, _) => Some(text),
         _ => None,
     }
 }

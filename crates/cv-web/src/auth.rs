@@ -1101,7 +1101,7 @@ const form = document.getElementById('form');
 const password = document.getElementById('password');
 const error = document.getElementById('error');
 const show = document.getElementById('show');
-show.onclick = () => {{ const shown = password.type === 'text'; password.type = shown ? 'password' : 'text'; show.textContent = shown ? 'Show' : 'Hide'; }};
+show.onclick = () => {{ const shown = password.type === 'text'; password.type = shown ? 'password' : 'text'; show.textContent = shown ? 'Show' : 'Hide'; show.setAttribute('aria-label', shown ? 'Show password' : 'Hide password'); }};
 form.onsubmit = async (event) => {{
   event.preventDefault();
   error.textContent = '';
@@ -1181,7 +1181,7 @@ const password = document.getElementById('password');
 const confirm = document.getElementById('confirm');
 const error = document.getElementById('error');
 const show = document.getElementById('show');
-show.onclick = () => {{ const shown = password.type === 'text'; password.type = shown ? 'password' : 'text'; confirm.type = password.type; show.textContent = shown ? 'Show' : 'Hide'; }};
+show.onclick = () => {{ const shown = password.type === 'text'; password.type = shown ? 'password' : 'text'; confirm.type = password.type; show.textContent = shown ? 'Show' : 'Hide'; show.setAttribute('aria-label', shown ? 'Show password' : 'Hide password'); }};
 form.onsubmit = async (event) => {{
   event.preventDefault();
   error.textContent = '';

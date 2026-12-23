@@ -14,6 +14,7 @@
 //! warnings as a search, without the relevance check: there is no title to compare with.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -329,14 +330,19 @@ impl FeedSession {
     }
 
     /// Merges `raws` of `source` and returns the touched rows.
-    fn merge(&self, source: &SourceId, mut raws: Vec<RawRelease>) -> Vec<MergedRow> {
+    fn merge(
+        &self,
+        source: &SourceId,
+        mut raws: Vec<RawRelease>,
+        added: &AtomicUsize,
+    ) -> Vec<MergedRow> {
         for raw in &mut raws {
             raw.source.get_or_insert_with(|| source.clone());
         }
-        self.merge
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .add_all(raws)
+        let mut merge = self.merge.lock().unwrap_or_else(PoisonError::into_inner);
+        let (rows, inserted) = merge.add_page(raws);
+        added.fetch_add(inserted, Ordering::Relaxed);
+        rows
     }
 
     /// Reads the next page of `source` into the feed. Rows the source hands over early go to
@@ -362,17 +368,19 @@ impl FeedSession {
             id: id.clone(),
             done: false,
         };
-        let before = self.len();
+        // Count only insertions made by this request, including its early batches.
+        let added = Arc::new(AtomicUsize::new(0));
+        let early = Arc::clone(&added);
 
         let session = Arc::clone(self);
         let partial_id = id.clone();
         let sink: PartialSink = Arc::new(move |rows| {
-            let merged = session.merge(&partial_id, rows);
+            let merged = session.merge(&partial_id, rows, &early);
             if let Some(partial) = &partial {
                 partial(merged);
             }
         });
-        let context = SearchContext::with_partial(cancel.clone(), sink);
+        let (context, delivery) = SearchContext::scoped(cancel.clone(), sink);
         let deadline = if source.kind() == SourceKind::Torznab {
             self.deadline * AGGREGATE_DEADLINE_FACTOR
         } else {
@@ -386,6 +394,7 @@ impl FeedSession {
         if cancel.is_cancelled() {
             return PageOutcome::Cancelled;
         }
+        drop(delivery);
         let answer = match result {
             Ok(Ok(answer)) => answer,
             Ok(Err(error)) => return PageOutcome::Failed(error),
@@ -397,8 +406,8 @@ impl FeedSession {
                 PageOutcome::Unsupported
             }
             LatestAnswer::Page { rows, more } => {
-                let rows = self.merge(&id, rows);
-                let added = self.len().saturating_sub(before);
+                let rows = self.merge(&id, rows, &added);
+                let added = added.load(Ordering::Relaxed);
                 // A page that adds nothing new ends the source: a site that ignores the page
                 // number would otherwise be asked for the same rows again and again.
                 let next = page + 1;
@@ -495,6 +504,9 @@ mod tests {
             page: u32,
             _context: &SearchContext,
         ) -> Result<LatestAnswer, SourceError> {
+            if self.id.0 == "overlap" {
+                tokio::task::yield_now().await;
+            }
             let asked = self.asked.fetch_add(1, Ordering::SeqCst);
             self.last_page.store(page, Ordering::SeqCst);
             if self.fail_first && asked == 0 {
@@ -735,5 +747,41 @@ mod tests {
             FeedKind::Movies.admits(MediaKind::Movie) && !FeedKind::Movies.admits(MediaKind::Show)
         );
         assert!(FeedKind::Tv.admits(MediaKind::Show) && !FeedKind::Tv.admits(MediaKind::Movie));
+    }
+
+    #[tokio::test]
+    async fn a_concurrent_source_cannot_give_an_empty_page_credit_for_its_results() {
+        let session = FeedSession::new(FeedKind::All, 1);
+        let empty = paged(
+            "overlap",
+            vec![LatestAnswer::Page {
+                rows: Vec::new(),
+                more: true,
+            }],
+        );
+        let full = paged(
+            "nonempty",
+            vec![LatestAnswer::Page {
+                rows: vec![raw("One.2026.1080p", 'a')],
+                more: true,
+            }],
+        );
+        let (a, b) = tokio::join!(biased; read(&session, &empty), read(&session, &full));
+        assert!(matches!(
+            a,
+            PageOutcome::Read {
+                added: 0,
+                more: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            b,
+            PageOutcome::Read {
+                added: 1,
+                more: true,
+                ..
+            }
+        ));
     }
 }

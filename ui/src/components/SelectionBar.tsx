@@ -10,6 +10,7 @@ import { IconButton } from "./IconButton";
 import { Menu } from "./Menu";
 import { MenuItem } from "./MenuItem";
 import { Presence } from "./Presence";
+import { toolbarFocus } from "./toolbarFocus";
 
 /** One action of the bar or of its More menu; the list comes from the one title-actions list. */
 export interface SelectionBarAction {
@@ -80,6 +81,7 @@ export function SelectionBar({
           <div
             {...presence}
             role="toolbar"
+            ref={toolbarFocus}
             aria-label={t("selection.bar")}
             className={cx(
               "cv-slide-up pointer-events-auto flex max-w-full min-w-0 items-center gap-1 rounded-(--r-14) border border-solid",

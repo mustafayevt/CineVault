@@ -22,6 +22,8 @@ interface SegmentedControlProps<T extends string> {
   onChange: (value: T) => void;
   /** Names the group, for example "Library lens". */
   "aria-label": string;
+  /** Page destinations use an underlined heading. Local choices stay compact. */
+  variant?: "compact" | "heading";
   className?: string;
 }
 
@@ -35,9 +37,11 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
+  variant = "compact",
   className,
   "aria-label": ariaLabel,
 }: SegmentedControlProps<T>) {
+  const heading = variant === "heading";
   const track = useRef<HTMLDivElement>(null);
   const activeIndex = Math.max(
     0,
@@ -78,7 +82,9 @@ export function SegmentedControl<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cx(
-        "inline-flex gap-px rounded-(--r-6) border border-solid border-line-section bg-surface-card p-0.5",
+        heading
+          ? "inline-flex items-stretch gap-6 self-stretch @max-[1000px]/pane:gap-4 @max-[640px]/pane:gap-1"
+          : "inline-flex gap-px rounded-(--r-6) border border-solid border-line-section bg-surface-card p-0.5",
         className,
       )}
     >
@@ -96,12 +102,23 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => onKeyDown(event, index)}
             className={cx(
-              "cv-hoverable inline-flex h-(--h-seg) items-center justify-center gap-1.5 rounded-(--r-4)",
-              "border-0 text-[12.5px] leading-none whitespace-nowrap",
-              iconOnly ? "w-8 px-0" : "px-[11px]",
-              active
-                ? "bg-surface-active font-(weight:--fw-600) text-text"
-                : "bg-transparent font-(weight:--fw-500) text-text-2 hover:bg-surface-raised hover:text-text active:bg-surface-pressed",
+              heading
+                ? cx(
+                    "cv-hoverable relative inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap tracking-tight outline-offset-[-2px]",
+                    "type-page-title @max-[1000px]/pane:type-subhead @max-[640px]/pane:type-card-title",
+                    "after:cv-hoverable after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-(--r-pill)",
+                    active
+                      ? "text-text after:bg-gold"
+                      : "text-text-2 hover:text-text hover:after:bg-line-edge active:text-text",
+                  )
+                : cx(
+                    "cv-hoverable inline-flex h-(--h-seg) items-center justify-center gap-1.5 rounded-(--r-4)",
+                    "border-0 text-[12.5px] leading-none whitespace-nowrap",
+                    iconOnly ? "w-8 px-0" : "px-[11px]",
+                    active
+                      ? "bg-surface-active font-(weight:--fw-600) text-text"
+                      : "bg-transparent font-(weight:--fw-500) text-text-2 hover:bg-surface-raised hover:text-text active:bg-surface-pressed",
+                  ),
             )}
           >
             {option.icon && <Icon icon={option.icon} />}
@@ -110,7 +127,12 @@ export function SegmentedControl<T extends string>({
               <span
                 className={cx(
                   "text-(length:--fs-11) font-(weight:--fw-500) tabular-nums",
-                  "text-text-muted",
+                  heading
+                    ? cx(
+                        "rounded-(--r-4) px-1.5 py-0.5 leading-tight tracking-normal",
+                        active ? "bg-gold-tint text-gold" : "bg-surface-card text-text-2",
+                      )
+                    : "text-text-muted",
                 )}
               >
                 {option.count}

@@ -1,5 +1,5 @@
-import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ChevronDown, ChevronRight, Image as ImageIcon, Pencil } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "../../components/Button";
@@ -280,19 +280,27 @@ export function SeasonSection({
   const panelId = `season-${season.number}`;
   return (
     <section aria-label={title} data-season={season.number}>
-      <div className="flex h-11 items-center gap-3 rounded-(--r-10) border border-solid border-line-section bg-surface-card px-3.5">
+      <div
+        className={cx(
+          "cv-hoverable flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-(--r-10) border border-solid bg-surface-card px-3.5 hover:border-line-kbd @max-[640px]/pane:py-1.5",
+          open ? "border-line-edge" : "border-line-section",
+        )}
+      >
         <button
           type="button"
           aria-expanded={open}
           aria-controls={panelId}
           onClick={onToggle}
-          className="cv-hoverable flex min-w-0 flex-1 items-center gap-3 self-stretch rounded-(--r-6) bg-transparent text-left text-inherit @max-[640px]/pane:gap-2"
+          className="cv-hoverable flex min-h-(--h-btn-sm) min-w-0 flex-1 items-center gap-3 self-stretch rounded-(--r-6) bg-transparent text-left text-inherit @max-[640px]/pane:basis-full @max-[640px]/pane:flex-wrap @max-[640px]/pane:gap-x-2 @max-[640px]/pane:gap-y-0.5"
         >
-          <Icon icon={open ? ChevronDown : ChevronRight} />
+          <Icon
+            icon={open ? ChevronDown : ChevronRight}
+            className={open ? "shrink-0 text-text" : "shrink-0 text-text-2"}
+          />
           <span className="text-(length:--fs-14) font-(weight:--fw-700) @max-[640px]/pane:shrink-0 @max-[640px]/pane:whitespace-nowrap">
             {title}
           </span>
-          <span className="text-text-muted @max-[640px]/pane:min-w-0 @max-[640px]/pane:truncate">
+          <span className="text-text-muted @max-[640px]/pane:order-last @max-[640px]/pane:basis-full @max-[640px]/pane:pl-6">
             {note}
           </span>
           {season.missing > 0 ? (
@@ -307,10 +315,21 @@ export function SeasonSection({
             <span className={cx("text-text-muted", WIDE_ONLY)}>{format.size(size)}</span>
           )}
         </button>
+        {episodes.length > 0 && (
+          <Link
+            to="/tv/$showId/season/$seasonNumber/edit"
+            params={{ showId: detail.id, seasonNumber: String(season.number) }}
+            className="cv-link inline-flex min-h-(--h-btn-sm) shrink-0 items-center gap-1.5 rounded-(--r-4) text-(length:--fs-12) @max-[640px]/pane:ml-6"
+          >
+            <Icon icon={Pencil} />
+            {t("show.season.edit")}
+          </Link>
+        )}
         {season.number === 0 ? null : (
           <Button
             variant="ghost"
             size="sm"
+            icon={ImageIcon}
             onClick={() =>
               void navigate({
                 to: "/artwork",

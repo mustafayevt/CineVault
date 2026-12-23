@@ -445,7 +445,13 @@ fn drop_owned_from_missing(conn: &Connection, set_id: ItemId) -> StoreResult<()>
     };
     let before = fields.missing_movies.len();
     fields.missing_movies.retain(|m| !is_owned(m, &owned));
-    if fields.missing_movies.len() != before {
+    let mut changed = fields.missing_movies.len() != before;
+    if let Some(upcoming) = &mut fields.upcoming_movies {
+        let before = upcoming.len();
+        upcoming.retain(|m| !is_owned(m, &owned));
+        changed |= upcoming.len() != before;
+    }
+    if changed {
         update_item(conn, &set)?;
     }
     Ok(())
@@ -548,6 +554,17 @@ fn apply_remote(set: &mut Item, remote: &ProviderCollection, owned: &[Item], tod
     }
     if let Some(fields) = set_fields_mut(set) {
         fields.missing_movies = missing_of(&remote.movies, owned, today);
+        // Keep dated upcoming movies for the gaps calendar without changing the
+        // released-only counts in the collection view. An empty response is not
+        // evidence of complete coverage.
+        fields.upcoming_movies = (!remote.movies.is_empty()).then(|| {
+            remote
+                .movies
+                .iter()
+                .filter(|m| m.release_date.is_some_and(|date| date > today) && !is_owned(m, owned))
+                .cloned()
+                .collect()
+        });
     }
 }
 

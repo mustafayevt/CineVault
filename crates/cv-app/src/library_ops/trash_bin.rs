@@ -430,7 +430,10 @@ fn rename_back(
         return Err(problems);
     }
     for item in items {
-        let Some(from) = place(item) else { continue };
+        let Some(from) = place(item) else {
+            problems.push((item.original.clone(), NOT_IN_BIN.to_owned()));
+            continue;
+        };
         let to = Path::new(&item.original);
         if let Some(parent) = to.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -447,8 +450,67 @@ fn rename_back(
 }
 
 /// The path in a data source's trash folder of a `folder:` item.
-fn folder_place(item: &BinnedItem) -> Option<PathBuf> {
-    item.bin_id.strip_prefix(FOLDER_PREFIX).map(PathBuf::from)
+pub(super) fn folder_place(item: &BinnedItem) -> Option<PathBuf> {
+    let path = Path::new(item.bin_id.strip_prefix(FOLDER_PREFIX)?);
+    safe_trash_path(path, false).then(|| path.to_owned())
+}
+
+/// Check both sides of directory creation. A redirected trash folder cannot
+/// safely receive files because Undo would not be able to restore them.
+pub(super) fn prepare_trash_target(path: &Path) -> std::io::Result<()> {
+    let check = || {
+        if safe_trash_path(path, true) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(
+                "The trash path is linked or inaccessible",
+            ))
+        }
+    };
+    check()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    check()
+}
+
+fn safe_trash_path(path: &Path, allow_missing: bool) -> bool {
+    // The configured folder may have changed since the deletion. Check the
+    // original trash tree from its parent down, without following a replaced
+    // batch directory or relying on the current trash policy.
+    let mut chain: Vec<_> = path.ancestors().collect();
+    chain.reverse();
+    let Some(trash) = chain.iter().position(|p| {
+        p.file_name()
+            .is_some_and(|n| n == cv_fs::volume::CUSTOM_TRASH_SUBDIR)
+    }) else {
+        return false;
+    };
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+        || chain.len() < trash + 3
+    {
+        return false;
+    }
+    for part in &chain[trash.saturating_sub(1)..] {
+        let meta = match part.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(err) => return allow_missing && err.kind() == std::io::ErrorKind::NotFound,
+        };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// What [`send_or_fallback`] sent, with notes for the person (where the files went instead).
@@ -552,9 +614,7 @@ pub fn send_or_fallback(
             });
         };
         let target = unused(&rel.iter().fold(trash.clone(), |acc, part| acc.join(part)));
-        let moved = target
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
+        let moved = prepare_trash_target(&target)
             .and_then(|()| cv_fs::retry("trash", &path, || std::fs::rename(&path, &target)));
         match moved {
             Ok(()) => items.push(BinnedItem {
@@ -582,7 +642,7 @@ pub fn present_all(bin: &dyn SystemBin, items: &[BinnedItem]) -> Vec<bool> {
     let mut system: Vec<usize> = Vec::new();
     for (index, item) in items.iter().enumerate() {
         if item.bin_id.starts_with(FOLDER_PREFIX) {
-            out[index] = folder_place(item).is_some_and(|p| p.symlink_metadata().is_ok());
+            out[index] = folder_place(item).is_some();
         } else {
             system.push(index);
         }

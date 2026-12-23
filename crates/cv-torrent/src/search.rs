@@ -175,6 +175,9 @@ impl SearchSession {
         cancel: &CancelToken,
         sink: &Arc<dyn Sink>,
     ) -> Option<SourceOutcome> {
+        if cancel.is_cancelled() {
+            return None;
+        }
         let id = source.id().clone();
         if let Support::Skip(reason) = source.supports(&self.query) {
             sink.skipped(&id, reason);
@@ -196,7 +199,7 @@ impl SearchSession {
                 |sink, id, rows| sink.partial(id, rows),
             );
         });
-        let context = SearchContext::with_partial(cancel.clone(), partial);
+        let (context, delivery) = SearchContext::scoped(cancel.clone(), partial);
 
         let deadline = if source.kind() == SourceKind::Torznab {
             self.deadline * AGGREGATE_DEADLINE_FACTOR
@@ -211,6 +214,7 @@ impl SearchSession {
         if cancel.is_cancelled() {
             return None;
         }
+        drop(delivery);
         match result {
             Ok(Ok(raws)) => {
                 let count = raws.len();
@@ -297,6 +301,7 @@ impl Orchestrator {
         let session = SearchSession::with_deadline(query, self.deadline);
         let indexers = Arc::new(Semaphore::new(self.indexer_in_flight));
         let mut tasks: JoinSet<(usize, Option<SourceOutcome>)> = JoinSet::new();
+        let mut task_indices = std::collections::HashMap::new();
 
         for (index, source) in self.sources.iter().enumerate() {
             let session = Arc::clone(&session);
@@ -304,7 +309,7 @@ impl Orchestrator {
             let source = Arc::clone(source);
             let cancel = cancel.clone();
             let indexers = Arc::clone(&indexers);
-            tasks.spawn(async move {
+            let task = tasks.spawn(async move {
                 // An indexer waits for a free slot (the service is searched indexer by indexer);
                 // the slot is held until the source is done.
                 let _slot = if source.kind() == SourceKind::Indexer {
@@ -317,6 +322,7 @@ impl Orchestrator {
                 };
                 (index, session.run_source(source, &cancel, &sink).await)
             });
+            task_indices.insert(task.id(), index);
         }
 
         let mut outcomes: Vec<Option<SourceOutcome>> = vec![None; self.sources.len()];
@@ -330,7 +336,15 @@ impl Orchestrator {
                 joined = tasks.join_next() => match joined {
                     Some(Ok((index, outcome))) => outcomes[index] = outcome,
                     Some(Err(error)) => {
-                        tracing::warn!(%error, "a torrent source task ended abnormally");
+                        if !cancel.is_cancelled() && let Some(&index) = task_indices.get(&error.id()) {
+                            let id = self.sources[index].id();
+                            let reason = SourceError::BadAnswer(
+                                "The source stopped before returning an answer.".into(),
+                            );
+                            tracing::warn!(source=%id.0, "a torrent source task ended abnormally");
+                            sink.failed(id, &reason);
+                            outcomes[index] = Some(SourceOutcome::Failed(reason));
+                        }
                     }
                     None => break,
                 },
@@ -419,6 +433,8 @@ mod tests {
         Rows(Vec<RawRelease>),
         Fail(SourceError),
         Sleep(Duration),
+        Crash,
+        Retain(Arc<Mutex<Option<SearchContext>>>),
         Partials(Vec<Vec<RawRelease>>, Vec<RawRelease>),
         Skip(SkipReason),
     }
@@ -467,6 +483,13 @@ mod tests {
             self.peak.fetch_max(now, Ordering::SeqCst);
             let result = match &self.behaviour {
                 Behaviour::Rows(rows) => Ok(rows.clone()),
+                Behaviour::Crash => panic!("deliberate test failure"),
+                Behaviour::Retain(slot) => {
+                    *slot.lock().unwrap() = Some(context.clone());
+                    context.partial(vec![release("Dune.2021", 'a', 2)]);
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    Ok(Vec::new())
+                }
                 Behaviour::Fail(error) => Err(error.clone()),
                 Behaviour::Sleep(duration) => {
                     tokio::time::sleep(*duration).await;
@@ -811,5 +834,52 @@ mod tests {
     fn the_standard_limits_are_the_documented_ones() {
         assert_eq!(SOURCE_DEADLINE, Duration::from_secs(25));
         assert_eq!(INDEXER_IN_FLIGHT, 16);
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_source_cannot_publish_again_or_change_the_merge() {
+        let slot = Arc::new(Mutex::new(None));
+        let source = fake(
+            "late",
+            SourceKind::BuiltIn,
+            Behaviour::Retain(Arc::clone(&slot)),
+        );
+        let session = SearchSession::with_deadline(query(), Duration::from_millis(30));
+        let recorder = Arc::new(Recorder::default());
+        let sink: Arc<dyn Sink> = recorder.clone();
+        let outcome = session.run_source(source, &CancelToken::new(), &sink).await;
+        assert!(matches!(
+            outcome,
+            Some(SourceOutcome::Failed(SourceError::Timeout))
+        ));
+        let events = recorder.events();
+        slot.lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .partial(vec![release("Dune.2021", 'b', 3)]);
+        assert_eq!(session.summary(Vec::new()).total, 1);
+        assert_eq!(recorder.events(), events);
+    }
+
+    #[tokio::test]
+    async fn a_panicked_source_is_counted_and_other_sources_finish() {
+        let (outcome, _) = run(vec![
+            fake("crash", SourceKind::BuiltIn, Behaviour::Crash),
+            fake(
+                "good",
+                SourceKind::BuiltIn,
+                Behaviour::Rows(vec![release("Dune.2021", 'a', 2)]),
+            ),
+        ])
+        .await;
+        let Outcome::Finished(summary) = outcome else {
+            panic!("expected completion")
+        };
+        assert_eq!(
+            (summary.total, summary.failed(), summary.answered()),
+            (1, 1, 1)
+        );
+        assert_eq!(summary.outcomes[0].0.0, "crash");
     }
 }

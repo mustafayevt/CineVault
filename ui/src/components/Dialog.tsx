@@ -52,7 +52,7 @@ export function Dialog({
     <RadixDialog.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
       {trigger !== undefined && <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
       <RadixDialog.Portal container={container}>
-        <RadixDialog.Overlay className="cv-xfade fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-scrim p-6">
+        <RadixDialog.Overlay className="cv-xfade fixed inset-0 z-50 grid grid-cols-1 place-items-center overflow-y-auto bg-scrim p-6">
           <RadixDialog.Content
             {...(description === undefined ? { "aria-describedby": undefined } : {})}
             {...(initialFocus === undefined
@@ -66,7 +66,7 @@ export function Dialog({
                 })}
             className={cx(
               floatingSurface,
-              "relative flex w-[440px] max-w-full flex-col gap-4 rounded-(--r-14) p-5",
+              "relative flex w-[440px] min-w-0 max-w-full flex-col gap-4 rounded-(--r-14) p-5",
               className,
             )}
           >
