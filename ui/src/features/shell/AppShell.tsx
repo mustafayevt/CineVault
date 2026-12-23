@@ -58,9 +58,8 @@ interface AppShellProps {
 }
 
 /**
- * The window frame of the desktop design: the sidebar panel floats on the window
- * ground with an equal 8px gutter above, left of and below it and 8px to the content; the title
- * bar and the page sit flat on the ground in the column to its right. Pages cross-fade
+ * The full-height sidebar anchors the desktop frame. The title bar and the page
+ * sit in the column to its right. Pages cross-fade
  * (`.cv-page`) when the address changes page, and toasts stack at the bottom right.
  *
  * In the browser version on a phone or tablet (narrower than 1024px) the compact layout takes
@@ -113,16 +112,18 @@ export function AppShell({ platform = defaultPlatform, windowApi }: AppShellProp
         <div
           id={BACKDROP_SLOT_ID}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden"
+          className="peer/backdrop pointer-events-none absolute inset-0 overflow-hidden"
         />
-        {compact ? (
-          <NavDrawer platform={platform} />
-        ) : (
-          <div className="relative flex shrink-0 p-(--gutter)">
-            <SidebarPanel platform={platform} />
-          </div>
-        )}
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        {compact ? <NavDrawer platform={platform} /> : <SidebarPanel platform={platform} />}
+        <div
+          className={cx(
+            "relative flex min-w-0 flex-1 flex-col",
+            // The artwork can be bright right behind a window control. Keep the backing
+            // confined to the title bar while a backdrop is mounted, in either theme.
+            "peer-[:not(:empty)]/backdrop:[&>header]:bg-surface-window/75",
+            "peer-[:not(:empty)]/backdrop:[&>header]:[--text-2:var(--text)]",
+          )}
+        >
           <TitleBar platform={platform} windowApi={api} compact={compact} />
           {/* The one main landmark: every page renders inside it, flat on the window ground.
               It is the containing block for positioned content, so nothing inside a page can

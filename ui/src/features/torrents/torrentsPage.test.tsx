@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { restoreLayout, stubLayout } from "../../test/layout";
 import { useNotificationStore } from "../notifications/notificationStore";
@@ -40,13 +40,23 @@ describe("the Torrents page search", () => {
 
   it("suggests titles after the typing pause and searches no releases while typing", async () => {
     const backend = spiedBackend({ failing: [] });
-    const user = userEvent.setup();
     await renderTorrents("/torrents", backend);
     const field = await screen.findByRole("combobox", { name: "Search torrents" });
     expect(await screen.findByTestId("latest-feed")).toBeVisible();
-    await user.type(field, "blade runner");
-    // No title lookup while the typing goes on (the pause is short but real).
-    expect(backend.titleStarts).toHaveLength(0);
+    // A busy test machine can take longer than the debounce between keystrokes.
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(field, { target: { value: "blade" } });
+      await act(() => vi.advanceTimersByTimeAsync(249));
+      fireEvent.change(field, { target: { value: "blade runner" } });
+      await act(() => vi.advanceTimersByTimeAsync(249));
+      expect(backend.titleStarts).toHaveLength(0);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(backend.titleStarts).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(100));
+    } finally {
+      vi.useRealTimers();
+    }
     const panel = await screen.findByRole(
       "listbox",
       { name: "Title suggestions" },
@@ -322,4 +332,43 @@ describe("sorting the releases", () => {
       ]),
     ).toEqual({ "2160p": 0, "1080p": 0, "720p": 1, SD: 2 });
   });
+});
+
+describe("release profiles in search", () => {
+  it("applies a saved profile, explains scores, and restores normal sorting", async () => {
+    const user = userEvent.setup();
+    await renderTorrents(
+      "/torrents?title=movie:1",
+      backendWith([
+        release({ id: "a", name: "A.2160p-ONE", seeders: 80 }),
+        release({ id: "b", name: "B.1080p-TWO", seeders: 10, resolution: "1080p" }),
+        release({ id: "c", name: "C.1080p-OTHER", seeders: 20, resolution: "1080p" }),
+      ]),
+    );
+    await grid();
+    const open = () => user.click(screen.getByRole("button", { name: "Release profiles" }));
+    await open();
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByLabelText("Profile name"), "Travel");
+    await user.selectOptions(dialog.getByRole("combobox", { name: "Resolution" }), "1080p");
+    await user.type(dialog.getByLabelText("Exclude release groups"), "OTHER");
+    await user.click(dialog.getByRole("button", { name: "Save and apply" }));
+    await waitFor(async () =>
+      expect(await names()).toEqual([
+        expect.stringContaining("B.1080p"),
+        expect.stringContaining("A.2160p"),
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: /1 of 1 preferences/ }));
+    expect(screen.getByText("Matches")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await open();
+    expect(screen.getByLabelText("Profile name")).toHaveValue("Travel");
+    await user.click(screen.getByRole("button", { name: "Turn off" }));
+    expect((await names())[0]).toContain("A.2160p");
+    expect(await names()).toHaveLength(3);
+    await open();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Saved profiles" }), "Travel");
+    expect(screen.getByLabelText("Exclude release groups")).toHaveValue("OTHER");
+  }, 25000);
 });

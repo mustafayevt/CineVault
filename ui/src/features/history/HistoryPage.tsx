@@ -16,10 +16,15 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../components/Button";
 import { SectionLabel } from "../../components/SectionLabel";
 import { SegmentedControl } from "../../components/SegmentedControl";
-import { Skeleton } from "../../components/Skeleton";
 import { Tag } from "../../components/Tag";
 import { Icon } from "../../components/Icon";
 import { cx } from "../../lib/cx";
+import {
+  WorkspaceEmpty,
+  WorkspaceError,
+  WorkspaceLoading,
+  WorkspaceToolbar,
+} from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import type { MessageKey } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
@@ -350,54 +355,43 @@ export function HistoryPage({ focusBatch = null }: HistoryPageProps) {
       <RunningNow />
       <NeedsAttention focusBatch={focusBatch} />
       <h2 className="sr-only">{t("activity.history")}</h2>
-      <div className="px-6 @max-[640px]/pane:px-4">
-        <div className="flex h-12 items-center gap-2.5 border-b border-solid border-line-section @max-[640px]/pane:h-auto @max-[640px]/pane:flex-wrap @max-[640px]/pane:py-2">
-          {/* The tabs scroll sideways where they do not fit. */}
-          <div className="contents @max-[640px]/pane:block @max-[640px]/pane:max-w-full @max-[640px]/pane:overflow-x-auto @max-[640px]/pane:[scrollbar-width:none]">
-            <SegmentedControl<HistoryFilter>
-              aria-label={t("history.tabs")}
-              value={filter}
-              onChange={setFilter}
-              options={TABS.map((tab) => ({ value: tab.value, label: t(tab.label) }))}
-            />
-          </div>
-          <span className="flex-1" />
-          {bin.data !== null && bin.data !== undefined && (
-            <span
-              className="text-(length:--fs-12) text-text-muted"
-              title={t("history.bin.tip", { bin: binLabel })}
-              data-testid="bin-total"
-            >
-              {t("history.bin", { size: format.size(bin.data), bin: binLabel })}
-            </span>
-          )}
+      <WorkspaceToolbar wrap>
+        {/* The tabs scroll sideways where they do not fit. */}
+        <div className="contents @max-[640px]/pane:block @max-[640px]/pane:max-w-full @max-[640px]/pane:overflow-x-auto @max-[640px]/pane:[scrollbar-width:none]">
+          <SegmentedControl<HistoryFilter>
+            aria-label={t("history.tabs")}
+            value={filter}
+            onChange={setFilter}
+            options={TABS.map((tab) => ({ value: tab.value, label: t(tab.label) }))}
+          />
         </div>
-      </div>
+        <span className="flex-1" />
+        {bin.data !== null && bin.data !== undefined && (
+          <span
+            className="text-(length:--fs-12) text-text-muted"
+            title={t("history.bin.tip", { bin: binLabel })}
+            data-testid="bin-total"
+          >
+            {t("history.bin", { size: format.size(bin.data), bin: binLabel })}
+          </span>
+        )}
+      </WorkspaceToolbar>
       <div className="min-h-0 flex-1 overflow-auto px-6 pb-4 @max-[640px]/pane:px-4">
         {list.isPending ? (
-          <div
-            aria-busy="true"
-            aria-label={t("history.loading")}
-            className="flex flex-col gap-2 pt-5"
-          >
-            {[0, 1, 2, 3].map((n) => (
-              <Skeleton key={n} shape="line" width="100%" height="52px" />
-            ))}
-          </div>
+          <WorkspaceLoading label={t("history.loading")} rows={4} rowHeight="52px" inset={false} />
         ) : list.isError && entries.length === 0 ? (
-          <div role="alert" className="flex flex-col items-start gap-2 pt-5">
-            <p className="m-0 text-danger">{t("history.error")}</p>
-            <Button onClick={() => void list.refetch()}>{t("history.retry")}</Button>
-          </div>
+          <WorkspaceError
+            message={t("history.error")}
+            retry={t("history.retry")}
+            onRetry={() => void list.refetch()}
+            inset={false}
+          />
         ) : entries.length === 0 ? (
-          <div className="flex flex-col items-start gap-1 pt-6">
-            <p className="m-0 text-(length:--fs-14) font-(weight:--fw-600)">
-              {t("history.empty.title")}
-            </p>
-            <p className="m-0 max-w-[56ch] text-text-2">
-              {t(filter === "all" ? "history.empty.body" : "history.empty.tab")}
-            </p>
-          </div>
+          <WorkspaceEmpty
+            inline
+            heading={t("history.empty.title")}
+            description={t(filter === "all" ? "history.empty.body" : "history.empty.tab")}
+          />
         ) : (
           <>
             {days.map((day) => (

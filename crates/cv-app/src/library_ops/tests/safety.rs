@@ -149,6 +149,83 @@ fn a_roll_back_after_the_title_was_put_in_place_sends_the_copies_to_the_trash_fo
 }
 
 #[test]
+fn roll_back_refuses_a_changed_original_in_trash_even_with_permanent_deletion() {
+    use crate::deleted_files::{DeletedFiles, DeletedMode, FixedDeletedFiles};
+    let lab = Lab::new();
+    let heat = lab.movie(&lab.movies, "Heat (1995)");
+    let (old, new) = heat_folders(&lab);
+    let before = files(&old);
+    let disk = FaultFs::new(Faults {
+        kill_at_trash: Some(2),
+        ..Faults::default()
+    });
+    lab.killed(heat, &disk);
+    let batch = lab.only_unfinished(&disk);
+    let trashed = lab
+        .journal(&batch)
+        .into_iter()
+        .find(|r| r.op == "trash" && r.state == "done")
+        .unwrap();
+    let mut changed = fs::read(&trashed.to_path).unwrap();
+    changed[0] ^= 1;
+    fs::write(&trashed.to_path, &changed).unwrap();
+
+    // A person can change the deletion policy between the crash and Roll back.
+    let bin = PolicyBin::new(
+        lab.bin(),
+        Arc::new(FixedDeletedFiles(DeletedFiles {
+            mode: DeletedMode::Erase,
+            ..DeletedFiles::default()
+        })),
+    );
+    let service = lab.recovery_on(&disk).with_bin(Arc::new(bin));
+    let outcome = service.roll_back(&batch).unwrap();
+    assert_eq!(files(&new), before, "the verified copy must survive");
+    assert_eq!(fs::read(&trashed.to_path).unwrap(), changed);
+    assert!(!Path::new(&trashed.from_path).exists());
+    assert_eq!(lab.item(heat).core.data_source, lab.archive.path);
+    assert!(
+        outcome
+            .problems
+            .iter()
+            .any(|p| p.contains(&trashed.to_path)),
+        "{outcome:?}"
+    );
+    assert_eq!(lab.only_unfinished(&disk), batch);
+}
+
+#[test]
+fn undo_preserves_the_destination_if_the_system_bin_restores_different_bytes() {
+    let lab = Lab::new();
+    let heat = lab.movie(&lab.movies, "Heat (1995)");
+    let (old, new) = heat_folders(&lab);
+    let before = files(&old);
+    let bin = lab.bin();
+    let batch = lab
+        .cross_bin(&bin)
+        .apply(&[heat], lab.archive.id, &mut no_progress())
+        .unwrap()
+        .batch_id
+        .unwrap();
+    let video = fs::read_dir(&bin.dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "mkv"))
+        .unwrap();
+    let mut changed = fs::read(&video).unwrap();
+    changed[0] ^= 1;
+    fs::write(&video, &changed).unwrap();
+    bin.lose.store(true, Ordering::SeqCst);
+
+    let outcome = lab.organize_bin(&bin).undo(&batch).unwrap();
+    assert_eq!(files(&new), before, "the verified copy must survive");
+    assert_eq!(fs::read(old.join("Heat (1995).mkv")).unwrap(), changed);
+    assert_eq!(lab.item(heat).core.data_source, lab.archive.path);
+    assert!(!outcome.is_complete(), "{outcome:?}");
+}
+
+#[test]
 fn a_roll_back_before_the_commit_keeps_a_copy_whose_original_was_lost() {
     let lab = Lab::new();
     let heat = lab.big_movie(&lab.movies, "Heat (1995)");
@@ -1008,4 +1085,266 @@ fn originals_the_bin_refuses_go_to_the_trash_folder() {
         .unwrap();
     assert!(outcome.is_complete(), "{outcome:?}");
     assert!(old.join("Heat (1995).mkv").is_file());
+}
+
+#[test]
+fn resume_preserves_the_last_copy_if_the_original_disappears() {
+    for placed in [false, true] {
+        let lab = Lab::new();
+        let heat = lab.big_movie(&lab.movies, "Heat (1995)");
+        let (old, new) = heat_folders(&lab);
+        let disk = FaultFs::new(Faults {
+            kill_at_part_rename: (!placed).then_some(3),
+            kill_after_stage_rename: placed,
+            ..Faults::default()
+        });
+        lab.killed(heat, &disk);
+        let batch = lab.only_unfinished(&disk);
+        let first = lab
+            .journal(&batch)
+            .into_iter()
+            .find(|r| r.op == "copy" && r.state == "done")
+            .unwrap();
+        let source = Path::new(&first.from_path);
+        let kept = if placed {
+            new.join(source.strip_prefix(&old).unwrap())
+        } else {
+            PathBuf::from(first.to_path)
+        };
+        let bytes = fs::read(&kept).unwrap();
+        fs::remove_file(source).unwrap();
+        let result = lab
+            .recovery_on(&disk)
+            .resume(&batch, None, &mut no_progress())
+            .unwrap();
+        assert!(result.stopped.is_some(), "{result:?}");
+        assert_eq!(fs::read(kept).unwrap(), bytes);
+        assert_eq!(lab.only_unfinished(&disk), batch);
+    }
+}
+
+#[test]
+fn resume_checks_the_destination_before_finishing_cleanup() {
+    for missing in [false, true] {
+        let lab = Lab::new();
+        let heat = lab.movie(&lab.movies, "Heat (1995)");
+        let (old, new) = heat_folders(&lab);
+        let disk = FaultFs::new(Faults {
+            kill_at_trash: Some(1),
+            ..Faults::default()
+        });
+        lab.killed(heat, &disk);
+        let batch = lab.only_unfinished(&disk);
+        let before = files(&old);
+        let target = new.join("Heat (1995).mkv");
+        let bytes = fs::read(&target).unwrap();
+        if missing {
+            fs::remove_file(&target).unwrap();
+        } else {
+            fs::write(&target, vec![0; bytes.len()]).unwrap();
+        }
+        let recovery = lab.recovery_on(&disk);
+        let result = recovery.resume(&batch, None, &mut no_progress()).unwrap();
+        assert_eq!(result.completed, 0, "{result:?}");
+        assert!(result.stopped.is_some());
+        assert_eq!(files(&old), before);
+        assert_eq!(lab.only_unfinished(&disk), batch);
+        fs::write(&target, bytes).unwrap();
+        assert_eq!(
+            recovery
+                .resume(&batch, None, &mut no_progress())
+                .unwrap()
+                .completed,
+            1
+        );
+    }
+}
+
+#[test]
+fn resume_uses_the_configured_bin_and_records_each_original_for_undo() {
+    let lab = Lab::new();
+    let heat = lab.movie(&lab.movies, "Heat (1995)");
+    let (old, new) = heat_folders(&lab);
+    let before = files(&old);
+    let disk = FaultFs::new(Faults {
+        kill_at_trash: Some(1),
+        ..Faults::default()
+    });
+    lab.killed(heat, &disk);
+    let batch = lab.only_unfinished(&disk);
+    let bin = lab.bin();
+    let recovery = lab.recovery_on(&disk).with_bin(bin.clone());
+    let result = recovery.resume(&batch, None, &mut no_progress()).unwrap();
+    assert_eq!(result.completed, 1, "{result:?}");
+    assert_eq!(files(&new), before);
+    assert_eq!(bin.names().len(), before.len());
+    let key = batch.clone();
+    let ledger = lab.db.read(move |c| table::binned_rows(c, &key)).unwrap();
+    assert_eq!(ledger.len(), before.len());
+    assert!(lab.organize_bin(&bin).undo(&batch).unwrap().is_complete());
+    assert_eq!(files(&old), before);
+}
+
+#[test]
+fn roll_back_preserves_a_verified_copy_unless_the_original_still_matches() {
+    use cv_rename::exec::fault::{Fault, Op, Rule};
+
+    for compare_fails in [false, true] {
+        let lab = Lab::new();
+        let heat = lab.big_movie(&lab.movies, "Heat (1995)");
+        let disk = FaultFs::new(Faults {
+            kill_at_part_rename: Some(3),
+            ..Faults::default()
+        });
+        lab.killed(heat, &disk);
+        let batch = lab.only_unfinished(&disk);
+        let first = lab
+            .journal(&batch)
+            .into_iter()
+            .find(|r| r.op == "copy" && r.state == "done")
+            .unwrap();
+        let saved = fs::read(&first.to_path).unwrap();
+        let original = PathBuf::from(first.from_path);
+        if compare_fails {
+            let fault_path = original.clone();
+            disk.shim().rule(
+                Rule::on(
+                    &[Op::SameContent],
+                    Fault::Kind(std::io::ErrorKind::PermissionDenied),
+                )
+                .when(move |path, _| path == fault_path),
+            );
+        } else {
+            let mut edited = saved.clone();
+            edited[0] ^= 1;
+            fs::write(&original, edited).unwrap();
+        }
+        let before = fs::read(&original).unwrap();
+        let result = lab.recovery_on(&disk).roll_back(&batch).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), before);
+        let kept = trash_files(&lab.archive.path);
+        assert!(kept.iter().any(|(_, bytes)| *bytes == saved), "{result:?}");
+        assert!(
+            result.problems.iter().any(|note| note.contains("kept")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn roll_back_preserves_a_flushed_part_when_the_source_was_lost_before_rename() {
+    verify_flushed_part_rollback(false);
+}
+
+#[test]
+fn roll_back_preserves_a_flushed_part_when_a_longer_source_replaced_it() {
+    verify_flushed_part_rollback(true);
+}
+
+fn verify_flushed_part_rollback(replace: bool) {
+    let lab = Lab::new();
+    let heat = lab.big_movie(&lab.movies, "Heat (1995)");
+    let disk = FaultFs::new(Faults {
+        kill_at_part_rename: Some(1),
+        ..Faults::default()
+    });
+    lab.killed(heat, &disk);
+    let batch = lab.only_unfinished(&disk);
+    let first = lab
+        .journal(&batch)
+        .into_iter()
+        .find(|r| r.op == "copy")
+        .unwrap();
+    let part = format!("{}.cvpart", first.to_path);
+    let saved = fs::read(&part).unwrap();
+    assert_eq!(saved, fs::read(&first.from_path).unwrap());
+    if replace {
+        let mut new = saved.clone();
+        new[0] ^= 1;
+        new.push(1);
+        fs::write(&first.from_path, new).unwrap();
+    } else {
+        fs::remove_file(&first.from_path).unwrap();
+    }
+    let result = lab.recovery_on(&disk).roll_back(&batch).unwrap();
+    assert!(
+        trash_files(&lab.archive.path)
+            .iter()
+            .any(|(_, bytes)| *bytes == saved),
+        "{result:?}"
+    );
+    assert!(
+        result.problems.iter().any(|note| note.contains("kept")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn recovery_rejects_a_link_substituted_for_the_staging_folder() {
+    let lab = Lab::new();
+    let heat = lab.big_movie(&lab.movies, "Heat (1995)");
+    let (old, new) = heat_folders(&lab);
+    let disk = FaultFs::new(Faults {
+        kill_at_part_rename: Some(3),
+        ..Faults::default()
+    });
+    lab.killed(heat, &disk);
+    let batch = lab.only_unfinished(&disk);
+    let first = lab
+        .journal(&batch)
+        .into_iter()
+        .find(|r| r.op == "copy")
+        .unwrap();
+    let stage = Path::new(&first.to_path).parent().unwrap();
+    let elsewhere = lab.dir.path().join("elsewhere");
+    fs::rename(stage, &elsewhere).unwrap();
+    if !folder_link(&elsewhere, stage) {
+        return;
+    }
+    let before = files(&elsewhere);
+    let source = files(&old);
+    let recovery = lab.recovery_on(&disk);
+    let result = recovery.resume(&batch, None, &mut no_progress()).unwrap();
+    assert!(result.stopped.is_some(), "{result:?}");
+    assert_eq!(files(&elsewhere), before);
+    let rollback = recovery.roll_back(&batch).unwrap();
+    assert!(!rollback.problems.is_empty(), "{rollback:?}");
+    assert_eq!(files(&elsewhere), before);
+    assert_eq!(files(&old), source);
+    assert!(!new.exists());
+    assert_eq!(lab.only_unfinished(&disk), batch);
+}
+
+#[test]
+fn resume_preserves_a_flushed_part_when_its_original_has_different_bytes() {
+    let lab = Lab::new();
+    let heat = lab.big_movie(&lab.movies, "Heat (1995)");
+    let (old, new) = heat_folders(&lab);
+    let disk = FaultFs::new(Faults {
+        kill_at_part_rename: Some(1),
+        ..Faults::default()
+    });
+    lab.killed(heat, &disk);
+    let batch = lab.only_unfinished(&disk);
+    let first = lab
+        .journal(&batch)
+        .into_iter()
+        .find(|r| r.op == "copy")
+        .unwrap();
+    let saved = fs::read(&first.from_path).unwrap();
+    let mut changed = saved.clone();
+    changed[0] ^= 1;
+    fs::write(&first.from_path, &changed).unwrap();
+    let result = lab
+        .recovery_on(&disk)
+        .resume(&batch, None, &mut no_progress())
+        .unwrap();
+    assert_eq!(result.completed, 1, "{result:?}");
+    let rel = Path::new(&first.from_path).strip_prefix(&old).unwrap();
+    assert_eq!(fs::read(new.join(rel)).unwrap(), changed);
+    assert!(
+        trash_files(&lab.archive.path)
+            .iter()
+            .any(|(_, bytes)| *bytes == saved)
+    );
 }

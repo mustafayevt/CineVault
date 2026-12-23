@@ -2,10 +2,12 @@ import { Ellipsis } from "lucide-react";
 import { Fragment } from "react";
 
 import { Button } from "../../components/Button";
+import { toolbarFocus } from "../../components/toolbarFocus";
 import { IconButton } from "../../components/IconButton";
 import { Menu, MenuSeparator } from "../../components/Menu";
 import { MenuItem } from "../../components/MenuItem";
 import { t } from "../../i18n/catalog";
+import { cx } from "../../lib/cx";
 import type { TitleActions } from "./titleActions";
 
 /**
@@ -16,13 +18,18 @@ export function TitleActionBar({ actions, label }: { actions: TitleActions; labe
   return (
     <div
       role="toolbar"
+      ref={toolbarFocus}
       aria-label={label}
-      className="flex items-center gap-2 @max-[860px]/pane:flex-wrap"
+      className="flex flex-wrap items-center gap-2 @max-[1260px]/pane:gap-x-1"
     >
       {actions.header.map((action) => (
         <Button
           key={action.id}
           variant={action.id === "play" ? "primary" : "default"}
+          className={cx(
+            "@max-[1260px]/pane:px-2!",
+            action.id === "play" && "@min-[1260px]/pane:min-w-20 [&_svg]:fill-current",
+          )}
           icon={action.icon}
           onClick={action.onSelect}
           disabledReason={action.disabledReason}

@@ -50,22 +50,34 @@ impl Boot {
                 return Self::held_elsewhere(message);
             }
             Err(error) => {
-                tracing::warn!(%error, "the owner file could not be taken; starting without it");
-                None
+                return Self::failed(
+                    format!(
+                        "CineVault could not lock the data folder. {error}. Check the folder permissions and restart CineVault."
+                    ),
+                    None,
+                );
             }
         };
+        let restore = owner.as_ref().and_then(|guard| {
+            cv_app::backups::recovery::Recovery::new(location.root()).startup_notice(guard)
+        });
         let options = BootOptions::new(
             location.clone(),
             Arc::new(SecretStore::for_location(&location)),
         );
         match AppServices::boot(options) {
-            Ok(services) => Self {
-                notices: Arc::clone(services.notices()),
-                services: Some(services),
-                _owner: owner,
-                already_running: false,
-                already_running_message: String::new(),
-            },
+            Ok(services) => {
+                if let Some(notice) = restore {
+                    services.notices().publish(notice);
+                }
+                Self {
+                    notices: Arc::clone(services.notices()),
+                    services: Some(services),
+                    _owner: owner,
+                    already_running: false,
+                    already_running_message: String::new(),
+                }
+            }
             Err(error) => {
                 tracing::error!(%error, "the app services could not start");
                 Self::failed(error.to_string(), owner)

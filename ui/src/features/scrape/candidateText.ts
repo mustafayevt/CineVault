@@ -41,6 +41,13 @@ function capitalised(text: string): string {
  * is compared.
  */
 export function whyLine(candidate: ReviewCandidateDto, local: LocalFacts): string {
+  const score = scoreLine(candidate, local);
+  const spelling = candidate.evidence.find((entry) => entry.kind === "spelling")?.text;
+  if (!spelling) return score;
+  return [t("scrapePage.why.spelling", { title: spelling }), score].filter(Boolean).join(" · ");
+}
+
+function scoreLine(candidate: ReviewCandidateDto, local: LocalFacts): string {
   const similarity = candidate.breakdown.similarity ?? 0;
   const title =
     similarity >= 0.98

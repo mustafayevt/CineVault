@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from "react";
+
 import { t } from "../../i18n/catalog";
 import { cx } from "../../lib/cx";
 
@@ -17,8 +19,33 @@ interface SettingsNavProps {
  * active fill with a 2px gold indicator at its left edge. It follows the scroll of the page.
  */
 export function SettingsNav({ entries, active, onSelect }: SettingsNavProps) {
+  const index = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const container = index.current;
+    const entry = container?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!container || !entry) return;
+    // Only move the section index. scrollIntoView would also move the page and shell.
+    const reveal = () => {
+      if (container.scrollWidth <= container.clientWidth) return;
+      const viewport = container.getBoundingClientRect();
+      const item = entry.getBoundingClientRect();
+      const left =
+        item.left < viewport.left
+          ? item.left - viewport.left
+          : Math.max(0, item.right - viewport.right);
+      if (left) container.scrollBy({ left });
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(container);
+    observer.observe(entry);
+    return () => observer.disconnect();
+  }, [active]);
+
   return (
     <nav
+      ref={index}
       aria-label={t("settingsPage.index")}
       className={cx(
         "flex w-[180px] shrink-0 flex-col gap-0.5 border-r border-solid border-line-section px-2.5 py-5",
@@ -37,7 +64,7 @@ export function SettingsNav({ entries, active, onSelect }: SettingsNavProps) {
               onSelect(entry.id);
             }}
             className={cx(
-              "cv-hoverable flex h-(--h-nav) items-center rounded-(--r-6) border-0 px-2.5 text-left text-(length:--fs-13)",
+              "cv-hoverable flex min-h-(--h-nav) items-center rounded-(--r-6) border-0 px-2.5 py-1 text-left text-(length:--fs-13) break-words",
               "@max-[640px]/pane:shrink-0 @max-[640px]/pane:whitespace-nowrap",
               current
                 ? "bg-surface-active font-(weight:--fw-600) text-text shadow-[inset_2px_0_0_var(--gold)]"

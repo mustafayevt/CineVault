@@ -8,6 +8,7 @@ import { Kbd } from "../../components/Kbd";
 import { PathText } from "../../components/PathText";
 import { PlaceholderPoster } from "../../components/PlaceholderPoster";
 import { Skeleton } from "../../components/Skeleton";
+import { WorkspaceToolbar } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { CachedImage } from "../images/CachedImage";
@@ -130,11 +131,7 @@ function MatchPicker({ subject }: MatchPickerProps) {
       aria-label={t("matchPicker.title", { name })}
       className="relative flex h-full min-h-0 flex-col"
     >
-      <div className="relative flex h-12 shrink-0 items-center gap-2.5 px-6 @max-[640px]/pane:px-4">
-        <span
-          aria-hidden="true"
-          className="absolute right-6 bottom-0 left-6 h-px bg-line-section"
-        />
+      <WorkspaceToolbar>
         <span className="relative h-[39px] w-[26px] shrink-0 overflow-hidden rounded-(--r-4) bg-surface-active">
           {key !== null && isImageKey(key) ? (
             <CachedImage imageKey={key} size="list" alt="" className="size-full" />
@@ -154,7 +151,7 @@ function MatchPicker({ subject }: MatchPickerProps) {
         <Button variant="ghost" shortcut="Esc" onClick={close}>
           {t("matchPicker.cancel")}
         </Button>
-      </div>
+      </WorkspaceToolbar>
       <CandidateSearchBar
         search={search}
         focusOnOpen

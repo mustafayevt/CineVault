@@ -46,6 +46,7 @@ use super::move_engine::{
     ItemRows, JobOutcome, MoveControl, MoveEngine, MoveError, MoveFs, MoveProgress, StdMoveFs,
     group_rows, is_move_batch, is_running,
 };
+use super::{DbBinLedger, SystemBin};
 use crate::notices::{AppNotice, NoticeAction, NoticeLevel};
 
 /// What kind of work was cut short.
@@ -272,6 +273,7 @@ pub struct RecoveryService {
     db: Arc<Database>,
     observer: Option<Arc<dyn PathObserver>>,
     disk: Arc<dyn MoveFs>,
+    bin: Option<Arc<dyn SystemBin>>,
     changed: Option<ChangedHook>,
 }
 
@@ -282,6 +284,7 @@ impl RecoveryService {
             db,
             observer: None,
             disk: Arc::new(StdMoveFs),
+            bin: None,
             changed: None,
         }
     }
@@ -291,6 +294,23 @@ impl RecoveryService {
     pub fn with_path_observer(mut self, observer: Arc<dyn PathObserver>) -> Self {
         self.observer = Some(observer);
         self
+    }
+
+    /// Use the same deleted-files policy and bin records as a normal move.
+    #[must_use]
+    pub fn with_bin(mut self, bin: Arc<dyn SystemBin>) -> Self {
+        self.bin = Some(bin);
+        self
+    }
+
+    fn engine<'a>(&'a self, journal: &'a mut DbJournal) -> MoveEngine<'a> {
+        let engine = MoveEngine::new(self.disk.as_ref(), journal);
+        match &self.bin {
+            Some(bin) => {
+                engine.with_bin(Arc::clone(bin), Arc::new(DbBinLedger(Arc::clone(&self.db))))
+            }
+            None => engine,
+        }
     }
 
     /// Replaces the disk. For tests that fail on purpose.
@@ -478,8 +498,7 @@ impl RecoveryService {
                 .iter()
                 .filter_map(|i| Some((i.item.clone()?, i.old_folder()?.to_owned())))
                 .collect();
-            let disk = Arc::clone(&self.disk);
-            let mut engine = MoveEngine::new(disk.as_ref(), &mut journal).with_roots(self.roots()?);
+            let mut engine = self.engine(&mut journal).with_roots(self.roots()?);
             if let Some(control) = control {
                 engine = engine.with_control(control);
             }
@@ -599,8 +618,8 @@ impl RecoveryService {
         let roots = self.roots()?;
         if is_move_batch(batch_id) {
             let mut journal = self.journal();
-            let disk = Arc::clone(&self.disk);
-            let taken = MoveEngine::new(disk.as_ref(), &mut journal)
+            let taken = self
+                .engine(&mut journal)
                 .with_roots(roots)
                 .roll_back(batch_id)?;
             for item in taken {

@@ -1,0 +1,37 @@
+/* Frame each original poster from the six-by-two sheet, avoiding neighbouring pixels. */
+img[src="/scripts/fixtures/posters.png#0"] {
+  object-view-box: inset(0.3% 83.533% 50.3% 0.2%);
+}
+img[src="/scripts/fixtures/posters.png#1"] {
+  object-view-box: inset(0.3% 66.867% 50.3% 16.867%);
+}
+img[src="/scripts/fixtures/posters.png#2"] {
+  object-view-box: inset(0.3% 50.2% 50.3% 33.533%);
+}
+img[src="/scripts/fixtures/posters.png#3"] {
+  object-view-box: inset(0.3% 33.533% 50.3% 50.2%);
+}
+img[src="/scripts/fixtures/posters.png#4"] {
+  object-view-box: inset(0.3% 16.867% 50.3% 66.867%);
+}
+img[src="/scripts/fixtures/posters.png#5"] {
+  object-view-box: inset(0.3% 0.2% 50.3% 83.533%);
+}
+img[src="/scripts/fixtures/posters.png#6"] {
+  object-view-box: inset(50.3% 83.533% 0.3% 0.2%);
+}
+img[src="/scripts/fixtures/posters.png#7"] {
+  object-view-box: inset(50.3% 66.867% 0.3% 16.867%);
+}
+img[src="/scripts/fixtures/posters.png#8"] {
+  object-view-box: inset(50.3% 50.2% 0.3% 33.533%);
+}
+img[src="/scripts/fixtures/posters.png#9"] {
+  object-view-box: inset(50.3% 33.533% 0.3% 50.2%);
+}
+img[src="/scripts/fixtures/posters.png#10"] {
+  object-view-box: inset(50.3% 16.867% 0.3% 66.867%);
+}
+img[src="/scripts/fixtures/posters.png#11"] {
+  object-view-box: inset(50.3% 0.2% 0.3% 83.533%);
+}

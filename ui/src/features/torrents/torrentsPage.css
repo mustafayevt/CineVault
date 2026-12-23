@@ -1,22 +1,79 @@
-/*
- * The Torrents page. The row's "Send to torrent app" button shows while the row is
- * hovered or current, so a table of releases stays calm; it never changes the row's layout.
- */
-.tr-send {
-  opacity: 0;
-  transition: opacity var(--dur-hover) var(--ease-out);
+/* Match the insets across the switch, owned copy, filters and release list. */
+.tr-workspace {
+  --tr-inset: var(--space-8);
 }
-[role="row"]:hover .tr-send,
-[role="row"][data-current="true"] .tr-send,
-.tr-send:focus-visible,
-:root[data-touch="true"] .tr-send {
-  opacity: 1;
+
+.tr-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  min-height: calc(var(--space-16) + var(--space-5));
+  margin-inline: var(--tr-inset);
+  border-bottom: 1px solid var(--line-section);
 }
-:root[data-motion="reduced"] .tr-send {
-  transition: none;
+
+.tr-results:not(.tr-beside-panel) {
+  margin-inline: var(--tr-inset);
 }
-@media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion="full"]) .tr-send {
-    transition: none;
+.tr-results [data-table-header] [role="columnheader"] {
+  border-color: transparent;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: var(--fs-11);
+}
+.tr-results [data-table-header] [role="columnheader"] > button {
+  text-transform: inherit;
+}
+.tr-results [data-column="quality"] > button {
+  padding-right: var(--space-1);
+}
+.tr-results [data-column="size"] > button {
+  padding-left: var(--space-1);
+}
+.tr-results [role="gridcell"]:first-child,
+.tr-results [role="columnheader"][aria-colindex="1"] > :first-child {
+  padding-left: var(--space-3);
+}
+.tr-results [role="gridcell"]:last-child {
+  padding-right: var(--space-3);
+}
+.tr-results [data-col="name"][role="gridcell"] > span {
+  flex: 1;
+}
+.tr-results [data-quality] {
+  background: transparent;
+  border: 1px solid var(--line-edge);
+}
+.tr-results [data-current="true"] .tr-send,
+.tr-results [role="row"]:hover .tr-send {
+  color: var(--text);
+}
+
+@container pane (width < 960px) {
+  .tr-workspace {
+    --tr-inset: var(--inset);
+  }
+  .tr-heading {
+    min-height: var(--space-16);
+  }
+  .tr-results:not(.tr-beside-panel) {
+    margin-inline: 0;
+  }
+  .tr-results [role="gridcell"]:first-child,
+  .tr-results [role="columnheader"][aria-colindex="1"] > :first-child {
+    padding-left: var(--tr-inset);
+  }
+}
+
+@container pane (width < 640px) {
+  .tr-workspace {
+    --tr-inset: var(--space-4);
+  }
+  .tr-heading > [role="group"] {
+    gap: var(--space-4);
+  }
+  .tr-heading {
+    padding-block: var(--space-2);
   }
 }

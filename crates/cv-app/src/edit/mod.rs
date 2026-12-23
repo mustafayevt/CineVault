@@ -20,6 +20,8 @@
 //! The NFO is a copy of the library values, so a failed NFO write does not undo the save: it is
 //! reported in [`SaveReport::nfo_problem`] and a later Rewrite NFO fixes it.
 
+mod episodes;
+pub use episodes::{EpisodeEdit, EpisodeEditReport};
 mod fields;
 #[cfg(test)]
 mod tests;

@@ -131,6 +131,12 @@ fn a_successful_upgrade_backs_up_first_and_keeps_the_data() {
     );
     let backup = report.backup.expect("a backup was taken");
     assert!(backup.starts_with(dir.path().join(PRE_MIGRATION_DIR)));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&backup).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the snapshot must be owner-only");
+    }
     // The backup is the old schema and data; the library is upgraded.
     assert_eq!(version_of(&backup), SCHEMA_VERSION);
     assert!(!has_table(&backup, "note"));

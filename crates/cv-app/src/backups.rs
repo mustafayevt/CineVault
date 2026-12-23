@@ -8,6 +8,8 @@
 //! notification centre says so, until a backup succeeds again. The command line never starts
 //! this.
 
+pub mod recovery;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -123,22 +125,67 @@ impl LibraryBackups {
         checked
     }
 
+    /// Serialize manual requests with the daily check. Clients cannot start a second
+    /// large verification while another operation is in flight.
+    pub fn manage<T>(
+        &self,
+        request: impl FnOnce(&recovery::Recovery<'_>) -> recovery::Result<T>,
+    ) -> recovery::Result<T> {
+        if self.running.swap(true, Ordering::AcqRel) {
+            return Err(recovery::Error::Invalid(
+                "A backup operation is in progress. Try again shortly.",
+            ));
+        }
+        let result = request(&self.recovery());
+        self.running.store(false, Ordering::Release);
+        result
+    }
+
+    fn recovery(&self) -> recovery::Recovery<'_> {
+        recovery::Recovery::new(
+            self.dir
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(".")),
+        )
+    }
+
     fn check_now(&self) -> BackupCheck {
+        let recovery = self.recovery();
+        let policy = recovery.policy().and_then(|policy| {
+            let directory = recovery.directory(&policy)?;
+            Ok((policy, directory, recovery.pending()?))
+        });
+        let (policy, directory, pending) = match policy {
+            Ok(status) => status,
+            Err(error) => {
+                let reason = error.to_string();
+                let last_good = self.state().last_good;
+                self.failed(last_good, (self.clock)(), &reason, DUE_AFTER);
+                return BackupCheck::Failed(reason);
+            }
+        };
+        // A pending restore may wait for days before restart. Protect just that name and
+        // continue taking scheduled copies in the meantime.
+        let protected = pending.as_ref().map(|s| s.name.as_str());
+        let due_after = DUE_AFTER * policy.interval_days;
         // What an interrupted backup left is removed at every check, due or not.
-        backup::remove_partials(&self.dir);
+        backup::remove_partials(&directory);
         let now = (self.clock)();
         // An unreadable folder counts as no backup: the write then says why it fails.
-        let newest = backup::newest(&self.dir).ok().flatten();
+        let newest = backup::newest(&directory).ok().flatten();
         let last_good = {
             let mut state = self.state();
-            state.last_good = state.last_good.max(newest);
+            state.last_good = newest.map(|at| state.last_good.unwrap_or(at).max(at));
             state.last_good
         };
-        if last_good.is_some_and(|at| now.duration_since(at).unwrap_or_default() <= DUE_AFTER) {
+        if last_good.is_some_and(|at| now.duration_since(at).unwrap_or_default() <= due_after) {
             return BackupCheck::NotDue;
         }
         let date = DateTime::<Local>::from(now).date_naive();
-        match backup::write(&self.db, &self.dir, date) {
+        if protected.is_some_and(|name| name == backup::file_name(date)) {
+            return BackupCheck::NotDue;
+        }
+        match backup::write(&self.db, &directory, date) {
             Ok(path) => {
                 let reported = std::mem::replace(
                     &mut *self.state(),
@@ -151,7 +198,9 @@ impl LibraryBackups {
                 if reported {
                     self.notices.publish(AppNotice::resolved(NOTICE_TOPIC));
                 }
-                if let Err(error) = backup::prune(&self.dir, backup::KEEP) {
+                if let Err(error) =
+                    backup::prune_except(&directory, policy.keep as usize, protected)
+                {
                     tracing::warn!(%error, "cannot remove old library backups");
                 }
                 BackupCheck::Written(path)
@@ -159,11 +208,11 @@ impl LibraryBackups {
             Err(error) => {
                 tracing::warn!(
                     %error,
-                    dir = %self.dir.display(),
+                    dir = %directory.display(),
                     "the library backup failed; the next check tries again"
                 );
                 let reason = error.to_string();
-                self.failed(last_good, now, &reason);
+                self.failed(last_good, now, &reason, due_after);
                 BackupCheck::Failed(reason)
             }
         }
@@ -171,10 +220,16 @@ impl LibraryBackups {
 
     /// Reports the failures once they have gone on for [`REPORT_AFTER`] since a backup was due:
     /// a day after the last good one, or since the first failure when there never was one.
-    fn failed(&self, last_good: Option<SystemTime>, now: SystemTime, reason: &str) {
+    fn failed(
+        &self,
+        last_good: Option<SystemTime>,
+        now: SystemTime,
+        reason: &str,
+        due_after: Duration,
+    ) {
         let mut state = self.state();
         let since = *state.failing_since.get_or_insert(now);
-        let due_since = last_good.map_or(since, |at| at + DUE_AFTER);
+        let due_since = last_good.map_or(since, |at| at + due_after);
         if state.reported || now.duration_since(due_since).unwrap_or_default() < REPORT_AFTER {
             return;
         }

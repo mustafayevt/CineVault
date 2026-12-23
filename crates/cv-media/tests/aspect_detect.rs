@@ -222,8 +222,10 @@ fn accurate_mode_finds_the_second_format_of_a_multi_format_film() {
         aspect_ratio: 1.78,
         ..MediaFile::new(MediaFileType::Video, "C:\\Movies", "multi.mp4")
     };
-    // 2.39 is wider than the 16:9 frame, so it cannot be the picture: nothing is stored.
-    assert!(!accurate.apply_to(&mut file));
+    // Letterboxing makes the visible picture wider than the encoded 16:9 frame.
+    assert!(accurate.apply_to(&mut file));
+    assert_ratio(file.aspect_ratio, 2.39);
+    assert_ratio(file.aspect_ratio2, 1.90);
     file.aspect_ratio = 2.40;
     assert!(accurate.apply_to(&mut file));
     assert_ratio(file.aspect_ratio, 2.39);

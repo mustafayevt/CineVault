@@ -71,6 +71,8 @@ pub enum NfoScopeDto {
     /// The selected library items (ids as the library views hold them). A show covers its
     /// seasons and episodes.
     Selection { ids: Vec<String> },
+    /// Replace the reviewed file group only if the on-disk revision still matches.
+    Reviewed { id: String, revision: String },
     /// Every movie, set and show.
     Everything,
 }
@@ -79,6 +81,10 @@ impl NfoScopeDto {
     fn to_scope(&self) -> Result<NfoScope, NfoCommandError> {
         match self {
             Self::Everything => Ok(NfoScope::All),
+            Self::Reviewed { .. } => Err(NfoCommandError {
+                code: "invalid_scope".to_owned(),
+                message: "A reviewed replacement is only available with Rewrite NFO.".to_owned(),
+            }),
             Self::Selection { ids } => ids
                 .iter()
                 .map(|id| {
@@ -117,6 +123,8 @@ pub struct NfoNoteDto {
     pub code: String,
     /// The error text for `failed`, otherwise empty.
     pub detail: String,
+    /// A review token for this file group when the NFO changed outside the app.
+    pub revision: Option<String>,
 }
 
 /// The result of Read NFO or Rewrite NFO.
@@ -165,7 +173,18 @@ impl From<ActionReport> for NfoActionDto {
                     }
                     UnitStatus::Failed { message } => ("failed".to_owned(), message.clone()),
                 };
+                let conflict = unit.files.iter().find_map(|file| match &file.outcome {
+                    cv_app::nfo::FileOutcome::Conflict { revision } => {
+                        Some((revision.clone(), file.path.display().to_string()))
+                    }
+                    _ => None,
+                });
+                let (code, detail, revision) = match conflict {
+                    Some((revision, path)) => ("external_change".to_owned(), path, Some(revision)),
+                    None => (code, detail, None),
+                };
                 Some(NfoNoteDto {
+                    revision,
                     item: unit.item.0.to_string(),
                     label: unit.label.clone(),
                     code,
@@ -275,6 +294,14 @@ pub async fn rewrite_nfo(
 ) -> Result<NfoActionDto, NfoCommandError> {
     let service = nfo.service(library)?;
     let settings = nfo_settings(settings);
+    if let NfoScopeDto::Reviewed { id, revision } = scope {
+        let item = id.parse::<i64>().map(ItemId).map_err(|_| NfoCommandError {
+            code: "invalid_id".to_owned(),
+            message: format!("{id:?} is not a library item id"),
+        })?;
+        return blocking(move || Ok(service.rewrite_reviewed(item, revision, &settings)?.into()))
+            .await;
+    }
     let scope = scope.to_scope()?;
     blocking(move || Ok(service.rewrite(&scope, &settings)?.into())).await
 }
@@ -298,6 +325,8 @@ pub enum NfoSyncDto {
     InSync,
     /// The file is CineVault's but says something else.
     Differs,
+    /// The NFO changed or was deleted outside CineVault.
+    ExternalChange,
     /// There is no NFO file yet.
     Missing,
     /// A file with that name exists but is not CineVault's; a rewrite leaves it alone.
@@ -311,6 +340,7 @@ impl From<NfoSync> for NfoSyncDto {
         match sync {
             NfoSync::InSync => Self::InSync,
             NfoSync::Differs => Self::Differs,
+            NfoSync::ExternalChange => Self::ExternalChange,
             NfoSync::Missing => Self::Missing,
             NfoSync::NotManaged => Self::NotManaged,
             NfoSync::NoTarget => Self::NoTarget,
@@ -454,6 +484,37 @@ mod tests {
             .set(Ok(Arc::clone(&service)))
             .expect("fresh state");
         (dir, state, service, id, folder)
+    }
+
+    #[test]
+    fn an_external_edit_carries_a_review_for_just_that_file_group() {
+        let (_dir, _state, service, id, folder) = state_with_movie();
+        let settings = NfoSettings::default();
+        let scope = NfoScope::Items(vec![id]);
+        service.rewrite(&scope, &settings).unwrap();
+        let file = folder.join("Heat (1995).nfo");
+        std::fs::write(&file, "<movie><title>Other</title></movie>").unwrap();
+        let dto = NfoActionDto::from(service.rewrite(&scope, &settings).unwrap());
+        assert_eq!(dto.failed, 1);
+        assert_eq!(dto.notes[0].code, "external_change");
+        assert_eq!(dto.notes[0].detail, file.display().to_string());
+        let review = dto.notes[0].revision.clone().unwrap();
+        let reviewed = NfoScopeDto::Reviewed {
+            id: id.0.to_string(),
+            revision: review.clone(),
+        };
+        assert!(
+            reviewed.to_scope().is_err(),
+            "cannot use a replacement in Read NFO"
+        );
+        assert_eq!(
+            service
+                .rewrite_reviewed(id, review, &settings)
+                .unwrap()
+                .totals
+                .files_written,
+            1
+        );
     }
 
     #[test]

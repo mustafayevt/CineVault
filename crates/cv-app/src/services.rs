@@ -207,6 +207,7 @@ pub struct AppServices {
     torrents: Arc<TorrentService>,
     indexer: Arc<IndexerServiceManager>,
     backups: Arc<LibraryBackups>,
+    subtitles: crate::subtitles::SubtitleService,
     backup_schedule: BackupSchedule,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -609,6 +610,7 @@ impl AppServices {
             torrents,
             indexer,
             backups: library_backups,
+            subtitles: crate::subtitles::SubtitleService::new(secrets),
             backup_schedule: backups,
             tasks: Mutex::new(Vec::new()),
         }))
@@ -621,6 +623,14 @@ impl AppServices {
     /// The one library database every service shares.
     pub fn db(&self) -> &Arc<Database> {
         &self.db
+    }
+
+    pub fn subtitles(&self) -> &crate::subtitles::SubtitleService {
+        &self.subtitles
+    }
+
+    pub fn backups(&self) -> &Arc<LibraryBackups> {
+        &self.backups
     }
 
     pub fn settings(&self) -> &Arc<SettingsService> {

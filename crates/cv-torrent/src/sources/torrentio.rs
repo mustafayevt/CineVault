@@ -37,7 +37,7 @@ pub const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Deserialize)]
 struct Answer {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::valid_rows")]
     streams: Vec<Stream>,
 }
 

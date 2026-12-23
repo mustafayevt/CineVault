@@ -7,6 +7,9 @@
  * light at 1440x900 and 1366x768. It fails (exit 1) on console errors, uncaught exceptions or
  * horizontal overflow. PNGs go to the git-ignored `ui/.shots/`.
  *
+ * The Vite routes /library?showcase=1 and /movies/1?showcase=1 use the original sample
+ * posters and Orbital backdrop. Choose Recently added to see all twelve posters together.
+ *
  * Usage (from ui/):
  *   bun run shots -- --routes /library,/movies/1,/gallery
  *
@@ -15,6 +18,10 @@
  * the common case for --routes, but selectors in --steps and other values can still be mangled.
  *   bun run shots -- --routes /gallery --themes dark --sizes 1440x900
  *
+ * Workspace geometry regressions in CI (run from ui, each command exercises both themes):
+ *   node scripts/shots.mjs --geometry --sizes 1100x680 --routes /movies/1,/tv/1,/activity,/rename,/drives
+ *   node scripts/shots.mjs --geometry --touch --sizes 390x844 --routes '/library@@[aria-label="Table view"],/settings?section=appearance,/movies/1,/tv/1'
+ *
  * Options:
  *   --routes  comma-separated routes (default "/"); `route@@step|step` runs those steps on that
  *             route only (as for --steps), as in '/library@@[aria-label="Table view"]'
@@ -22,6 +29,8 @@
  *             Torrent search notice already accepted so the page itself is captured
  *   --themes  comma-separated, any of dark,light (default both)
  *   --sizes   comma-separated WxH (default 1440x900,1366x768)
+ *   --touch   emulate a primary touch pointer and require the shell's touch control sizing
+ *   --geometry  check toolbar baselines, action bounds, table density and index visibility
  *   --url     an already running dev server (default: start one on a free port)
  *   --out     output folder (default .shots)
  *   --wait    extra milliseconds to wait after load (default 700)
@@ -94,6 +103,7 @@ const ALL_ROUTES = [
   "/artwork?ids=1",
   "/artwork?ids=1%2C2%2C3&type=fanart",
   "/rename",
+  "/gaps",
   "/drives",
   "/torrents",
   "/torrents?title=movie:1",
@@ -268,7 +278,8 @@ function openCdp(wsUrl) {
     ws.onmessage = (message) => {
       const data = JSON.parse(message.data);
       if (data.id !== undefined && pending.has(data.id)) {
-        const { resolve: ok, reject: fail } = pending.get(data.id);
+        const { resolve: ok, reject: fail, timer } = pending.get(data.id);
+        clearTimeout(timer);
         pending.delete(data.id);
         if (data.error) fail(new Error(data.error.message));
         else ok(data.result);
@@ -276,13 +287,33 @@ function openCdp(wsUrl) {
         for (const listener of listeners) listener(data);
       }
     };
-    ws.onerror = reject;
+    // A browser or renderer exit must reach the profile cleanup in finally.
+    const disconnect = (error) => {
+      reject(error);
+      for (const call of pending.values()) {
+        clearTimeout(call.timer);
+        call.reject(error);
+      }
+      pending.clear();
+    };
+    ws.onerror = () => disconnect(new Error("Chrome connection failed"));
+    ws.onclose = () => disconnect(new Error("Chrome disconnected"));
+
     ws.onopen = () =>
       resolveOpen({
         send: (method, params = {}) =>
           new Promise((ok, fail) => {
             const id = ++nextId;
-            pending.set(id, { resolve: ok, reject: fail });
+            if (ws.readyState !== WebSocket.OPEN) {
+              fail(new Error("Chrome disconnected during " + method));
+              return;
+            }
+            const timer = setTimeout(() => {
+              pending.delete(id);
+              fail(new Error("Timed out waiting for Chrome " + method));
+              ws.close();
+            }, 60_000);
+            pending.set(id, { resolve: ok, reject: fail, timer });
             ws.send(JSON.stringify({ id, method, params }));
           }),
         on: (listener) => listeners.push(listener),
@@ -298,6 +329,61 @@ const OVERFLOW_SCRIPT = `(() => {
   const problems = [];
   if (root.scrollWidth > root.clientWidth + 1) problems.push('window scrollWidth ' + root.scrollWidth + ' > ' + root.clientWidth);
   if (main && main.scrollWidth > main.clientWidth + 1) problems.push('main scrollWidth ' + main.scrollWidth + ' > ' + main.clientWidth);
+  return problems;
+})()`;
+
+/** Runs inside the browser. Measure the rendered controls, including nested clipping that a
+ * scrollWidth check on its own misses. Vertical page scrolling and wider custom rows are allowed. */
+const GEOMETRY_SCRIPT = `(() => {
+  const root = document.documentElement;
+  const main = document.querySelector('[data-route-content]');
+  if (!main) return ['no routed content'];
+  const problems = [];
+  const touch = root.dataset.touch === 'true';
+  if (${args.has("touch")} && !touch) problems.push('touch controls are inactive');
+  const rect = el => el.getBoundingClientRect();
+  const fits = (element, parent, label) => {
+    const box = rect(element);
+    const region = rect(parent);
+    if (!box.width || box.left < region.left - 1 || box.right > region.right + 1) problems.push(label + ' clipped');
+  };
+  for (const bar of main.querySelectorAll('[data-workspace-toolbar]')) {
+    if (rect(bar).height < 48) problems.push('toolbar shorter than 48px');
+    const rule = bar.querySelector(':scope > [aria-hidden]');
+    const inset = parseFloat(getComputedStyle(bar).paddingLeft);
+    if (!rule || Math.abs(rect(rule).left - rect(bar).left - inset) > 1) problems.push('divider misaligned');
+  }
+  for (const button of main.querySelectorAll('.cv-title-header [role=toolbar] button, [data-art-button]')) {
+    fits(button, main, 'title action');
+    if (rect(button).height < (touch ? 40 : 28)) problems.push('undersized title action');
+    const facts = main.querySelector('[data-testid=show-facts]');
+    if (facts) {
+      const a = rect(button), b = rect(facts);
+      if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) problems.push('title action overlaps show facts');
+    }
+  }
+  for (const header of main.querySelectorAll('[data-table-header]')) {
+    if (rect(header).height !== (touch ? 36 : 30)) problems.push('table header height');
+    const rows = header.closest('[role=grid]').querySelectorAll('[role=row][data-index]');
+    if (Array.from(rows).some(row => rect(row).height < (touch ? 48 : 34))) problems.push('undersized table row');
+  }
+  const pickedTitle = main.querySelector('[data-testid=picked-title] > span');
+  if (pickedTitle && rect(pickedTitle).width < 24 && pickedTitle.scrollWidth > pickedTitle.clientWidth) {
+    problems.push('release title hidden');
+  }
+  for (const chip of main.querySelectorAll('[data-quality-filter] button')) {
+    if (rect(chip).width === 0) continue;
+    fits(chip, main, 'quality filter');
+    if (touch && rect(chip).height < 36) problems.push('undersized quality filter');
+  }
+  for (const action of main.querySelectorAll('[data-testid=release-actions] button')) {
+    const cell = action.closest('[role=gridcell]');
+    fits(action, cell.firstElementChild, 'release action');
+    if (touch && rect(action).width < 40) problems.push('undersized release action');
+  }
+  for (const entry of main.querySelectorAll('nav button[aria-current=true]')) {
+    fits(entry, entry.closest('nav'), 'current index entry');
+  }
   return problems;
 })()`;
 
@@ -350,6 +436,7 @@ try {
     }
   });
   await cdp.send("Page.enable");
+  if (args.has("touch")) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   await cdp.send("Runtime.enable");
   await cdp.send("Log.enable");
   if (Object.keys(seedSettings).length > 0) {
@@ -439,6 +526,14 @@ try {
           expression: OVERFLOW_SCRIPT,
           returnByValue: true,
         });
+        const geometry = args.has("geometry")
+          ? (
+              await cdp.send("Runtime.evaluate", {
+                expression: GEOMETRY_SCRIPT,
+                returnByValue: true,
+              })
+            ).result.value
+          : [];
         const unseen =
           mustSee.length === 0
             ? []
@@ -502,6 +597,7 @@ try {
         const problems = [
           ...consoleErrors.map((text) => `console error: ${text}`),
           ...overflow.result.value.map((text) => `overflow: ${text}`),
+          ...geometry.map((text) => `geometry: ${text}`),
           ...unseen.map((text) => `not visible on open: ${text}`),
         ];
         if (problems.length > 0) failed = true;

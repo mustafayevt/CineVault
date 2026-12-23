@@ -289,6 +289,18 @@ mod tests {
     }
 
     #[test]
+    fn stacked_size_excludes_a_disc_marker_and_sidecars() {
+        let mut folder = MediaFile::new(MediaFileType::Video, "/m", "BDMV");
+        folder.size_bytes = 5_000;
+        let mut marker = MediaFile::new(MediaFileType::Video, "/m/BDMV", "index.bdmv");
+        marker.size_bytes = 20;
+        let mut poster = MediaFile::new(MediaFileType::Poster, "/m", "poster.jpg");
+        poster.size_bytes = 30;
+        let fields = media_fields(&[folder, marker, poster, video()]);
+        assert_eq!(field(&fields, "videoFilesize"), "5100");
+    }
+
+    #[test]
     fn no_video_gives_empty_values() {
         let fields = media_fields(&[]);
         for name in [

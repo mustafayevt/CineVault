@@ -1,8 +1,9 @@
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Star } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
 import { t } from "../i18n/catalog";
 import { cx } from "../lib/cx";
+import { Icon } from "./Icon";
 import { PlaceholderPoster } from "./PlaceholderPoster";
 import { QualityBadge } from "./QualityBadge";
 import type { QualityTier } from "./QualityBadge";
@@ -16,6 +17,7 @@ type PosterTileProps = Omit<ComponentProps<"button">, "children" | "title"> & {
   /** The year line under the title; "????" when unknown. */
   year?: string;
   quality?: QualityTier;
+  rating?: { value: string; source: string };
   /** A short note after the badge in the warning colour: "Not matched", "Uncertain". */
   note?: string;
   stage: StageBadgeKind;
@@ -40,6 +42,7 @@ export function PosterTile({
   title,
   year,
   quality,
+  rating,
   note,
   stage,
   stageLabel,
@@ -64,12 +67,16 @@ export function PosterTile({
       <span
         data-testid="poster-frame"
         className={cx(
-          "cv-lift relative block aspect-[2/3] w-full overflow-hidden rounded-(--r-10)",
+          "cv-lift relative block aspect-[2/3] w-full overflow-hidden rounded-(--r-10) after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-solid after:border-line-edge",
           "outline-offset-[3px]",
           selected ? "outline-2 outline-gold" : "outline-0",
         )}
       >
-        {poster ?? <PlaceholderPoster title={title} />}
+        {poster ?? (
+          <span aria-hidden="true">
+            <PlaceholderPoster title={title} reserveBadge={(copies ?? 0) > 0} />
+          </span>
+        )}
         <span className="absolute top-[7px] right-[7px] flex size-5 items-center justify-center rounded-(--r-pill) bg-badge-scrim backdrop-blur-[4px]">
           <StageBadge stage={stage} label={stageLabel} />
         </span>
@@ -98,11 +105,31 @@ export function PosterTile({
           </span>
         )}
       </span>
-      <span className="block truncate text-(length:--fs-13) font-(weight:--fw-600)">{title}</span>
-      {(year !== undefined || quality !== undefined || note !== undefined) && (
-        <span className="-mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-(length:--fs-12) text-text-muted">
+      <span className="cv-hoverable type-card-title block w-full truncate group-data-selected:text-gold">
+        {title}
+      </span>
+      {(year !== undefined ||
+        quality !== undefined ||
+        note !== undefined ||
+        rating !== undefined) && (
+        <span className="-mt-1.5 flex w-full min-w-0 items-center gap-1.5 overflow-hidden text-(length:--fs-12) text-text-muted">
           {year !== undefined && <span>{year}</span>}
-          {quality !== undefined && <QualityBadge quality={quality} />}
+          {quality !== undefined && (
+            <QualityBadge
+              quality={quality}
+              className="border border-solid border-line-edge bg-transparent!"
+            />
+          )}
+          {rating && (
+            <span
+              className="type-num-sm ml-auto inline-flex items-center gap-1 text-text-2"
+              title={rating.source}
+            >
+              <Icon icon={Star} size={12} className="fill-current text-gold" />
+              <span className="sr-only">{rating.source} </span>
+              {rating.value}
+            </span>
+          )}
           {note !== undefined && <span className="min-w-0 truncate text-warn">{note}</span>}
         </span>
       )}

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { Card } from "../../components/Card";
@@ -11,6 +11,9 @@ import { Skeleton } from "../../components/Skeleton";
 import { t } from "../../i18n/catalog";
 import type { MessageKey } from "../../i18n/catalog";
 import { cx } from "../../lib/cx";
+import { EpisodeRead } from "../tv/EpisodeRead";
+import type { EpisodeDetail } from "../tv/tvBackend";
+import { EpisodeChanges } from "./EpisodeChanges";
 import {
   ChoiceControl,
   DateControl,
@@ -313,10 +316,9 @@ function Form({ session, kind }: { session: EditSession; kind: EditKind }) {
   );
 }
 
-interface EditDetailsProps {
-  kind: "movie" | "show";
-  id: string;
-}
+type EditDetailsProps =
+  | { kind: "movie" | "show"; id: string; episode?: never }
+  | { kind: "episode"; id: string; episode: EpisodeDetail };
 
 /**
  * Edit details (spec `metadata-editing`): every persisted field of a title on one page, grouped in
@@ -325,12 +327,12 @@ interface EditDetailsProps {
  * with changes, so nothing is lost silently. Saving rewrites the NFO, shows the title page again
  * and leaves an Undo toast. Tags and trailers are kept by the backend and never shown here.
  */
-function EditDetails({ kind, id }: EditDetailsProps) {
+function EditDetails({ kind, id, episode }: EditDetailsProps) {
   const navigate = useNavigate();
   // The toast names the title: the page it came from has it in the cache.
   const queryClient = useQueryClient();
   const cached = queryClient.getQueryData<{ title?: string }>([
-    kind === "movie" ? "movie-detail" : "tv-show",
+    kind === "movie" ? "movie-detail" : kind === "episode" ? "tv-episode" : "tv-show",
     id,
   ]);
   const session = useItemEdit({ id, kind }, cached?.title ?? t("editDetails.thisTitle"), {
@@ -339,11 +341,20 @@ function EditDetails({ kind, id }: EditDetailsProps) {
   const savedTitle = session.base.get("title");
   const title = savedTitle?.value.type === "text" ? savedTitle.value.value : "";
 
-  const target = kind === "movie" ? `/movies/${id}` : `/tv/${id}`;
+  const target = episode
+    ? `/tv/${episode.show_id}/episode/${id}`
+    : kind === "movie"
+      ? `/movies/${id}`
+      : `/tv/${id}`;
   const back = () =>
-    void (kind === "movie"
-      ? navigate({ to: "/movies/$movieId", params: { movieId: id } })
-      : navigate({ to: "/tv/$showId", params: { showId: id } }));
+    void (episode
+      ? navigate({
+          to: "/tv/$showId/episode/$episodeId",
+          params: { showId: episode.show_id, episodeId: id },
+        })
+      : kind === "movie"
+        ? navigate({ to: "/movies/$movieId", params: { movieId: id } })
+        : navigate({ to: "/tv/$showId", params: { showId: id } }));
 
   // After a save the page goes back to the title: once the draft is clear, so the guard is open.
   const [saved, setSaved] = useState(false);
@@ -355,21 +366,6 @@ function EditDetails({ kind, id }: EditDetailsProps) {
   const save = async () => {
     if (await session.save()) setSaved(true);
   };
-
-  // Ctrl+S saves while there is something to save.
-  const latest = useRef({ dirty: session.dirty, save });
-  useEffect(() => {
-    latest.current = { dirty: session.dirty, save };
-  });
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-      event.preventDefault();
-      if (latest.current.dirty) void latest.current.save();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   return (
     <SessionContext value={session}>
@@ -400,7 +396,14 @@ function EditDetails({ kind, id }: EditDetailsProps) {
                 <Skeleton shape="tile" aspect="4 / 1" />
               </div>
             ) : (
-              <Form session={session} kind={kind} />
+              <fieldset
+                disabled={session.saving}
+                aria-busy={session.saving}
+                className="m-0 min-w-0 border-0 p-0"
+              >
+                {episode && <EpisodeChanges shared={episode.multi_episode} />}
+                <Form session={session} kind={kind} />
+              </fieldset>
             )}
           </div>
         </div>
@@ -426,4 +429,13 @@ export function ShowEditPage() {
   const { showId } = useParams({ strict: false }) as { showId?: string };
   const id = showId ?? "";
   return <EditDetails key={id} kind="show" id={id} />;
+}
+
+export function EpisodeEditPage() {
+  const { episodeId, showId } = useParams({ from: "/tv/$showId/episode/$episodeId/edit" });
+  return (
+    <EpisodeRead episodeId={episodeId} showId={showId}>
+      {(episode) => <EditDetails key={episodeId} kind="episode" id={episodeId} episode={episode} />}
+    </EpisodeRead>
+  );
 }

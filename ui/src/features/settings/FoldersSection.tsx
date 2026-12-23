@@ -163,7 +163,7 @@ function AddRow({ kind, over, onBrowse, onShare }: AddRowProps) {
       data-drop={over ? "over" : undefined}
       data-add={kind}
       className={cx(
-        "flex items-center gap-2 border-t border-solid border-line-row px-4 py-2.5 first:border-t-0",
+        "flex flex-wrap items-center gap-2 border-t border-solid border-line-row px-4 py-2.5 first:border-t-0",
         over && "bg-gold-tint outline-1 -outline-offset-1 outline-gold-tint-edge",
       )}
     >
@@ -171,7 +171,7 @@ function AddRow({ kind, over, onBrowse, onShare }: AddRowProps) {
         {t("settingsPage.folders.add")}
       </Button>
       <NetworkShareButton onOpen={onShare}>{t("settingsPage.folders.addShare")}</NetworkShareButton>
-      <span className="ml-1 text-(length:--fs-12) text-text-muted">
+      <span className="ml-1 text-(length:--fs-12) text-text-muted @max-[640px]/pane:basis-full">
         {t("settingsPage.folders.drop")}
       </span>
     </div>
@@ -252,7 +252,12 @@ export function FoldersSection() {
   const healthOf = new Map((health.data ?? []).map((row) => [row.id, row]));
 
   return (
-    <section id="folders" aria-labelledby="folders-title" data-settings-section="folders">
+    <section
+      id="folders"
+      aria-labelledby="folders-title"
+      tabIndex={-1}
+      data-settings-section="folders"
+    >
       <h2 id="folders-title" className="m-0 mb-2.5 text-(length:--fs-16) font-(weight:--fw-700)">
         {t("settingsPage.folders.title")}
       </h2>

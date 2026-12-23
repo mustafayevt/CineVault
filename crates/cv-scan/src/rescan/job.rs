@@ -55,6 +55,9 @@ pub enum RescanTarget {
         kind: SourceKind,
         /// The folder, a full path inside the source.
         folder: String,
+        /// Only this movie may change in a shared folder. Older saved jobs covered the folder.
+        #[serde(default)]
+        movie: Option<ItemId>,
         /// What Activity calls it: the title's name.
         name: String,
     },
@@ -272,21 +275,34 @@ impl ItemWork for RescanWork {
                         let observer = progress.observer(&key);
                         let scope = RescanScope {
                             focus: None,
+                            movie: None,
                             observer: Some(&observer),
                         };
                         rescan_held_source_in(&db, &source, &options, &cancelled, scope).map(Some)
                     }
                     RescanTarget::Folder {
-                        id, folder, name, ..
+                        id,
+                        folder,
+                        movie,
+                        name,
+                        ..
                     } => {
                         let _one_at_a_time = crate::lock::hold_sources([*id]);
                         let Some(source) = db.read(|conn| get_source(conn, *id))? else {
                             progress.finished(&key);
                             return Ok(None);
                         };
+                        // A remap since submission must never widen a targeted job to the entire source.
+                        if !super::is_under(folder, &source.path)
+                            || super::folded(folder) == super::folded(&source.path)
+                        {
+                            progress.finished(&key);
+                            return Ok(None);
+                        }
                         progress.reading_title(&key, name);
                         let scope = RescanScope {
                             focus: Some(folder),
+                            movie: *movie,
                             observer: None,
                         };
                         rescan_held_source_in(&db, &source, &options, &cancelled, scope).map(Some)

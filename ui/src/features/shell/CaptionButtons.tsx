@@ -5,9 +5,9 @@ import type { WindowApi } from "../shell/windowApi";
 /** DOM id of the maximize button. Must match `MAXIMIZE_BUTTON_ID` in `src-tauri/src/chrome.rs`. */
 export const MAXIMIZE_BUTTON_ID = "cv-caption-maximize";
 
-/** 46 by 32, flush with the window's top right edge; hover and pressed climb the surface ladder. */
+/** Fill the caption group to keep the top edge and corner clickable. */
 const button =
-  "cv-hoverable inline-flex h-8 w-[46px] items-center justify-center bg-transparent text-text-2 " +
+  "cv-hoverable inline-flex h-full w-[46px] items-center justify-center bg-transparent text-text-2 " +
   "hover:bg-surface-raised hover:text-text active:bg-surface-active " +
   "[&.is-hovered]:bg-surface-raised [&.is-hovered]:text-text " +
   "focus-visible:-outline-offset-2";
@@ -35,6 +35,8 @@ function Glyph({ children }: { children: React.ReactNode }) {
 interface CaptionButtonsProps {
   windowApi: WindowApi | null;
   maximized: boolean;
+  /** Onboarding keeps its compact 32px caption group. */
+  fullHeight?: boolean;
 }
 
 /**
@@ -42,9 +44,13 @@ interface CaptionButtonsProps {
  * snap-layout region (see `src-tauri/src/chrome.rs`); a mouse click there is handled natively, the
  * handler below serves keyboard activation.
  */
-export function CaptionButtons({ windowApi, maximized }: CaptionButtonsProps) {
+export function CaptionButtons({ windowApi, maximized, fullHeight = false }: CaptionButtonsProps) {
   return (
-    <div className="flex h-8" role="group" aria-label={t("shell.window.controls")}>
+    <div
+      className={cx("flex shrink-0", fullHeight ? "self-stretch" : "h-8")}
+      role="group"
+      aria-label={t("shell.window.controls")}
+    >
       <button
         type="button"
         aria-label={t("shell.window.minimize")}

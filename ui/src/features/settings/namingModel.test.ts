@@ -139,3 +139,22 @@ describe("the colon style", () => {
     expect(colonStyleOf("remove")).toBe("remove");
   });
 });
+
+describe("file size formatting", () => {
+  it("keeps the legacy alias and round trips custom units per template", () => {
+    for (const tokens of [MOVIE_TOKENS, EPISODE_TOKENS]) {
+      const root = tokens === MOVIE_TOKENS ? "movie" : "episode";
+      expect(toDisplay("${filesize}", tokens)).toBe("{FileSize}");
+      expect(toEngine("{FileSize}", tokens)).toBe("${filesize}");
+      for (const unit of ["GB", "GiB", "MB", "MiB", "auto"]) {
+        const label = `{FileSize:${unit}:1}`;
+        const raw = `\${${root}.videoFilesize;filesize(${unit},1)}`;
+        expect(toEngine(label, tokens)).toBe(raw);
+        expect(toDisplay(raw, tokens)).toBe(label);
+        expect(displayTemplate(raw)).toBe(label);
+        expect(displayProblem(label, tokens)).toBeNull();
+      }
+      expect(displayProblem("{FileSize:GB:9}", tokens)).not.toBeNull();
+    }
+  });
+});

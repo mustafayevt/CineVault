@@ -1,5 +1,6 @@
+import type { LibraryType } from "../library/libraryStore";
 import { useNavigate } from "@tanstack/react-router";
-import { Clock, User } from "lucide-react";
+import { Clock, ListFilter, User } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
@@ -9,6 +10,7 @@ import { t } from "../../i18n/catalog";
 import { usePreferOriginalTitle } from "../library/displayTitle";
 import type { LibraryCard } from "../library/libraryBackend";
 import { cardTitle, problemNote, stageBadgeOf, yearText } from "../library/titleFacts";
+import { naturalQuery } from "./naturalQuery";
 import { isSimilarOnly, matchScore } from "./highlight";
 import {
   clearOpenedTitles,
@@ -38,7 +40,7 @@ interface SpotlightProps {
   /** The attribute that makes the field Ctrl+F's target. */
   fieldAttributes?: Record<string, string>;
   /** Opens the Library with this search; `type` also switches its library type. */
-  openLibrary: (query: string, type?: "collections") => void;
+  openLibrary: (query: string, type?: LibraryType) => void;
   /** The clear button: empties the field and, when the address held a search, the address too. */
   onClear: () => void;
   /** The compact layout: the field fills the bar, with no shortcut hint (phones have no keys). */
@@ -77,7 +79,7 @@ export function SpotlightSearch({
   const typed = text.trim();
   const term = results?.term ?? "";
 
-  const submit = (query: string, type?: "collections") => {
+  const submit = (query: string, type?: LibraryType) => {
     pushRecentSearch(query);
     openLibrary(query, type);
   };
@@ -182,6 +184,27 @@ export function SpotlightSearch({
       return { groups, footer, empty, actions };
     }
 
+    const suggestion = naturalQuery(typed);
+    if (suggestion) {
+      const id = "natural-query";
+      const { query, type } = suggestion;
+      actions.set(id, () => {
+        setText(query);
+        submit(query, type);
+      });
+      groups.push({
+        id,
+        label: t("library.rules.title"),
+        items: [
+          {
+            id,
+            label: query,
+            icon: ListFilter,
+            ...(type ? { meta: kindWord(type === "movies" ? "movie" : "show") } : {}),
+          },
+        ],
+      });
+    }
     if (results === null) return { groups, footer, empty, actions };
 
     // The best fit among movies and shows leads, and leaves its own group.
@@ -254,7 +277,7 @@ export function SpotlightSearch({
     if (results.total > 0) {
       footer = { id: SEE_ALL, label: t("shell.search.seeAll", { count: results.total }) };
       actions.set(SEE_ALL, () => submit(typed));
-    } else if (results.people.length === 0 && !busy) {
+    } else if (results.people.length === 0 && !busy && !suggestion) {
       empty = t("shell.search.none", { query: results.term });
     }
     return { groups, footer, empty, actions };
@@ -287,7 +310,7 @@ export function SpotlightSearch({
         {...fieldAttributes}
         {...fieldProps}
         aria-label={t("shell.search.label")}
-        placeholder={t("shell.search.placeholder")}
+        placeholder={compact ? t("shell.search.label") : t("shell.search.placeholder")}
         {...(compact ? {} : { shortcut })}
         value={text}
         onChange={(event) => {

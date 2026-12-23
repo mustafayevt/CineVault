@@ -8,8 +8,12 @@ import { Field } from "../../components/Field";
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/Icon";
 import { Skeleton } from "../../components/Skeleton";
+import { Popover } from "../../components/Popover";
 import { Tag } from "../../components/Tag";
 import { t } from "../../i18n/catalog";
+import { ProfileFit, ReleaseProfileEditor } from "./ReleaseProfileEditor";
+import { evaluateProfile, rankByProfile } from "./releaseProfiles";
+import type { ReleaseProfile } from "./releaseProfiles";
 import { useFormat } from "../../i18n/useFormat";
 import type { QualityTier } from "../../components/QualityBadge";
 import { SuggestPanel } from "../search/SuggestPanel";
@@ -18,18 +22,20 @@ import { useCombobox } from "../search/useCombobox";
 import { DEFAULT_FEED_VIEW } from "./feedView";
 import type { FeedView } from "./feedView";
 import { LatestFeed } from "./LatestFeed";
-import { holdsTitle, showHoldings, showMarkOf, verdictOf } from "./ownedCopy";
-import type { ShowMark } from "./ownedCopy";
-import { isEmptyFilter, matchesFilter, parseReleaseFilter } from "./releaseFilter";
-import { ReleaseTable } from "./ReleaseTable";
 import {
-  TIERS,
-  sortReleases,
-  sourceText,
-  tierCounts,
-  tierOf,
-  useRememberedSort,
-} from "./releaseSort";
+  episodeCoverage,
+  missingText,
+  holdsTitle,
+  showHoldings,
+  showMarkOf,
+  verdictOf,
+} from "./ownedCopy";
+import type { ShowMark, ShowHoldings } from "./ownedCopy";
+import { isEmptyFilter, matchesFilter, parseReleaseFilter } from "./releaseFilter";
+import { ReleaseQualityFilter } from "./ReleaseQualityFilter";
+import { ReleaseTable } from "./ReleaseTable";
+import { SourceIssues } from "./SourceIssues";
+import { sortReleases, sourceText, tierOf, useRememberedSort } from "./releaseSort";
 import { TitleLine } from "./TitleLine";
 import { TorrentNotice } from "./TorrentNotice";
 import { useTitleDetails } from "./titleQueries";
@@ -62,6 +68,66 @@ const MARK_VARIANT: Record<ShowMark, "ok" | "neutral"> = {
   held: "neutral",
   better: "ok",
 };
+
+function EpisodeCoverage({
+  release,
+  holdings,
+  mark,
+}: {
+  release: TorrentRelease;
+  holdings: ShowHoldings;
+  mark: ShowMark;
+}) {
+  const [open, setOpen] = useState(false);
+  const details = open && release.episodes ? episodeCoverage(release.episodes, holdings) : null;
+  const title = t("torrentsPage.coverage.title");
+  return (
+    <Popover
+      aria-label={title}
+      open={open}
+      onOpenChange={setOpen}
+      className="w-[320px] max-w-[calc(100vw-32px)]"
+      trigger={
+        <button
+          type="button"
+          className="ml-2 flex shrink-0 cursor-pointer rounded-(--r-4)"
+          aria-label={t(`torrentsPage.mark.${mark}`) + ". " + title}
+          title={t(`torrentsPage.mark.${mark}.tip`)}
+          data-testid="show-mark"
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Tag variant={MARK_VARIANT[mark]}>{t(`torrentsPage.mark.${mark}`)}</Tag>
+        </button>
+      }
+    >
+      {details && (
+        // The portal must never forward input to the release row behind it.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+        <div
+          role="group"
+          aria-label={title}
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <h3 className="type-body-strong">{title}</h3>
+          <dl className="flex flex-col gap-2 pt-2">
+            {(["adds", "held", "left"] as const).map((key) => (
+              <div key={key}>
+                <dt className="type-small text-text-2">{t(`torrentsPage.coverage.${key}`)}</dt>
+                <dd className="break-words tabular-nums">
+                  {missingText(details[key], Infinity) || t("torrentsPage.coverage.none")}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </Popover>
+  );
+}
 
 /** The release search a confirmed title and the route's scope ask for. */
 function targetOf(
@@ -132,22 +198,20 @@ function WishlistButton({
   const listed = list.data === undefined ? null : onWishlist(list.data, target.kind, target.tmdbId);
   if (listed !== null) {
     return (
-      <Button
-        size="sm"
+      <IconButton
         variant="ghost"
         icon={BookmarkCheck}
+        aria-label={t("wishlist.onList")}
         onClick={() => void navigate({ to: "/torrents/wishlist" })}
-      >
-        {t("wishlist.onList")}
-      </Button>
+      />
     );
   }
   const scoped = target.kind === "show" && routed?.tmdbId === target.tmdbId;
   return (
-    <Button
-      size="sm"
+    <IconButton
       variant="ghost"
       icon={BookmarkPlus}
+      aria-label={t("wishlist.add")}
       onClick={() =>
         void navigate({
           href: wishlistAddLink(
@@ -157,9 +221,7 @@ function WishlistButton({
           ),
         })
       }
-    >
-      {t("wishlist.add")}
-    </Button>
+    />
   );
 }
 
@@ -287,6 +349,12 @@ function TorrentsContent() {
   }, [param, only, search.title, search.only, search.season, search.episode, typed, navigate]);
 
   const target = ref === null ? null : targetOf(ref, search, routed);
+  const scope =
+    target?.season === undefined
+      ? ""
+      : "S" +
+        String(target.season).padStart(2, "0") +
+        (target.episode === undefined ? "" : "E" + String(target.episode).padStart(2, "0"));
   const releases = useReleaseSearch(target);
   const matching = useMemo(
     () => releases.releases.filter((release) => release.matching),
@@ -300,23 +368,27 @@ function TorrentsContent() {
   const setFilterText = (text: string) => setTypedFilter({ title: param, text });
   const textFilter = useMemo(() => parseReleaseFilter(filterText), [filterText]);
   // The text narrows first, so the chip counts say what each chip would show.
-  const narrowed = useMemo(
+  const [profile, setProfile] = useState<ReleaseProfile | null>(null);
+  const byText = useMemo(
     () =>
       isEmptyFilter(textFilter)
         ? matching
         : matching.filter((release) => matchesFilter(release.name, textFilter)),
     [matching, textFilter],
   );
+  const narrowed = useMemo(
+    () => (profile ? byText.filter((row) => !evaluateProfile(profile, row).excluded) : byText),
+    [profile, byText],
+  );
   const [sort, setSort] = useRememberedSort();
   const [chosen, setChosen] = useState<Chosen>("all");
-  const counts = useMemo(() => tierCounts(narrowed), [narrowed]);
   // Before the first release arrives the chips are quiet: no "0" counts, nothing to pick.
   const hasResults = matching.length > 0;
   // What the library holds: the copy a movie's releases are compared with, a show's episodes.
   const owned = known?.kind === "movie" ? (known.libraryCopies[0] ?? null) : null;
   const holdings = useMemo(
     () =>
-      known?.kind === "show" && known.heldEpisodes.length > 0
+      known?.kind === "show" && (known.heldEpisodes.length > 0 || known.missingEpisodes.length > 0)
         ? showHoldings(known.heldEpisodes, known.missingEpisodes)
         : null,
     [known],
@@ -344,26 +416,27 @@ function TorrentsContent() {
         (!betterOn || verdictOf(release) === "better") &&
         (!gapsOn || marks.get(release.id) === "gap"),
     );
-    return sortReleases(kept, sort, (release) => sourceText(release, releases.sources));
-  }, [narrowed, chosen, betterOn, gapsOn, marks, sort, releases.sources]);
+    return rankByProfile(
+      profile,
+      sortReleases(kept, sort, (release) => sourceText(release, releases.sources)),
+    );
+  }, [narrowed, chosen, betterOn, gapsOn, marks, sort, releases.sources, profile]);
   const nameExtra = useMemo(
     () =>
-      holdings === null
+      holdings === null && !profile
         ? undefined
         : (release: TorrentRelease) => {
             const mark = marks.get(release.id);
-            if (mark === undefined) return null;
             return (
-              <span
-                className="ml-2 shrink-0"
-                title={t(`torrentsPage.mark.${mark}.tip`)}
-                data-testid="show-mark"
-              >
-                <Tag variant={MARK_VARIANT[mark]}>{t(`torrentsPage.mark.${mark}`)}</Tag>
-              </span>
+              <>
+                {profile && <ProfileFit release={release} profile={profile} />}
+                {mark && holdings && (
+                  <EpisodeCoverage release={release} mark={mark} holdings={holdings} />
+                )}
+              </>
             );
           },
-    [holdings, marks],
+    [holdings, marks, profile],
   );
   // "Search anyway" folds the card for the title it was pressed on.
   const [foldedFor, setFoldedFor] = useState<string | null>(null);
@@ -389,10 +462,20 @@ function TorrentsContent() {
   };
 
   const searching = ref === null ? false : releases.searching;
+  const changeTitle = () => {
+    clear();
+    field.current?.focus();
+  };
+  const wishlist = ref !== null && name !== "" && (
+    <WishlistButton target={ref} search={search} routed={routed} />
+  );
   const card =
     known === null || !holdsTitle(known) ? null : (
       <YouHaveThis
         details={known}
+        scope={scope}
+        wishlist={wishlist}
+        onChangeTitle={changeTitle}
         folded={foldedFor === param}
         onFold={(fold) => setFoldedFor(fold ? (param ?? null) : null)}
         onLook={() => {
@@ -436,17 +519,20 @@ function TorrentsContent() {
     body = (
       <Message role="status">
         <p className="m-0">
-          {narrowed.length === 0
-            ? t("torrentsPage.noText", { text: filterText.trim() })
-            : betterOn || gapsOn
-              ? t("torrentsPage.noLibraryFilter")
-              : t("torrentsPage.noTier", { tier: chosen })}
+          {byText.length > 0 && narrowed.length === 0
+            ? t("torrents.profile.blocked")
+            : narrowed.length === 0
+              ? t("torrentsPage.noText", { text: filterText.trim() })
+              : betterOn || gapsOn
+                ? t("torrentsPage.noLibraryFilter")
+                : t("torrentsPage.noTier", { tier: chosen })}
         </p>
         <Button
           onClick={() => {
             setChosen("all");
             setFilters(NO_FILTERS);
             setFilterText("");
+            setProfile(null);
           }}
         >
           {t("torrents.filters.clear")}
@@ -470,17 +556,16 @@ function TorrentsContent() {
     <section
       aria-label={t("torrentsPage.region")}
       data-testid="torrents-page"
-      className="relative flex h-full min-h-0 flex-col"
+      className="tr-workspace relative flex h-full min-h-0 flex-col overflow-y-auto"
     >
       <h1 className="sr-only">{t("torrentsPage.region")}</h1>
-      <div className="relative flex shrink-0 flex-col gap-2.5 px-6 pt-4 pb-3 @max-[640px]/pane:px-4">
-        <span
-          aria-hidden="true"
-          className="absolute right-0 bottom-0 left-0 h-px bg-line-section"
-        />
-        <div className="flex min-w-0 items-center gap-3 @max-[640px]/pane:flex-col @max-[640px]/pane:items-stretch">
+      <div className="flex shrink-0 flex-col">
+        <div className="tr-heading">
           <TorrentsViewSwitch value="search" />
-          <div ref={setAnchor} className="min-w-0 flex-1">
+          <div
+            ref={setAnchor}
+            className="ml-auto min-w-0 flex-1 @max-[640px]/pane:basis-full @min-[640px]/pane:max-w-[440px]"
+          >
             <Field
               type="text"
               autoComplete="off"
@@ -491,7 +576,7 @@ function TorrentsContent() {
               aria-label={t("torrentsPage.field")}
               placeholder={t("torrentsPage.placeholder")}
               value={shownText}
-              boxClassName="[&_input]:text-(length:--fs-16)"
+              boxClassName="[&_input]:text-(length:--fs-14) @max-[640px]/pane:[&_input]:text-(length:--fs-16)"
               {...combobox.fieldProps}
               onChange={(event) => {
                 setText(event.target.value);
@@ -515,12 +600,14 @@ function TorrentsContent() {
               }}
               trailing={
                 <>
-                  <span
-                    aria-live="polite"
-                    className="shrink-0 text-(length:--fs-12) whitespace-nowrap text-text-muted"
-                  >
-                    {countText}
-                  </span>
+                  {ref === null && (
+                    <span
+                      aria-live="polite"
+                      className="shrink-0 text-(length:--fs-12) whitespace-nowrap text-text-2 tabular-nums @max-[480px]/pane:sr-only"
+                    >
+                      {countText}
+                    </span>
+                  )}
                   {shownText === "" ? null : (
                     <IconButton
                       aria-label={t("torrentsPage.clear")}
@@ -555,109 +642,94 @@ function TorrentsContent() {
             />
           </div>
         </div>
-        <TitleLine
-          name={name}
-          kind={ref?.kind ?? "movie"}
-          onChange={() => {
-            clear();
-            field.current?.focus();
-          }}
-          {...(ref === null
-            ? {}
-            : { extra: <WishlistButton target={ref} search={search} routed={routed} /> })}
-        />
-        {card}
-        <div
-          className={
-            ref === null
-              ? "hidden"
-              : "flex h-(--h-field) items-center gap-1.5 @max-[640px]/pane:h-auto @max-[640px]/pane:flex-wrap @max-[640px]/pane:gap-y-2"
-          }
-        >
-          <div
-            role="group"
-            aria-label={t("torrentsPage.chips")}
-            className="flex items-center gap-1.5"
-          >
-            <Chip
-              active={chosen === "all"}
-              disabled={!hasResults}
-              {...(hasResults ? { count: format.number(narrowed.length) } : {})}
-              onClick={() => setChosen("all")}
-            >
-              {t("torrentsPage.chip.all")}
-            </Chip>
-            {TIERS.map((tier) => (
-              <Chip
-                key={tier}
-                active={chosen === tier}
+        {ref !== null && (
+          <div className="mx-(--tr-inset) flex min-w-0 flex-col gap-4 pt-6 pb-3 @max-[640px]/pane:gap-2 @max-[640px]/pane:py-2">
+            {card ?? (
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <TitleLine scope={scope} name={name} kind={ref.kind} onChange={changeTitle} />
+                {wishlist}
+              </div>
+            )}
+            <div className="flex min-h-(--h-field) flex-wrap items-center gap-2">
+              <ReleaseQualityFilter
+                releases={narrowed}
+                value={chosen}
+                onChange={setChosen}
                 disabled={!hasResults}
-                {...(hasResults ? { count: format.number(counts[tier]) } : {})}
-                onClick={() => setChosen(tier)}
-              >
-                {tier}
-              </Chip>
-            ))}
-          </div>
-          {offerBetter || offerGaps ? (
-            <div
-              role="group"
-              aria-label={t("torrentsPage.chip.library")}
-              className="flex items-center gap-1.5 border-l border-solid border-line-section pl-1.5 @max-[640px]/pane:border-l-0 @max-[640px]/pane:pl-0"
-            >
-              {offerBetter ? (
-                <Chip
-                  active={betterOn}
-                  disabled={!hasResults}
-                  {...(hasResults ? { count: format.number(betterCount) } : {})}
-                  onClick={() => toggleFilter("better")}
+                showCounts={hasResults}
+              />
+              {offerBetter || offerGaps ? (
+                <div
+                  role="group"
+                  aria-label={t("torrentsPage.chip.library")}
+                  className="flex flex-wrap items-center gap-2 border-l border-solid border-line-section pl-2 @max-[640px]/pane:basis-full @max-[640px]/pane:border-l-0 @max-[640px]/pane:pl-0"
                 >
-                  {t("torrentsPage.chip.better")}
-                </Chip>
+                  {offerBetter ? (
+                    <Chip
+                      active={betterOn}
+                      disabled={!hasResults}
+                      {...(hasResults ? { count: format.number(betterCount) } : {})}
+                      onClick={() => toggleFilter("better")}
+                    >
+                      {t("torrentsPage.chip.better")}
+                    </Chip>
+                  ) : null}
+                  {offerGaps ? (
+                    <Chip
+                      active={gapsOn}
+                      disabled={!hasResults}
+                      {...(hasResults ? { count: format.number(gapCount) } : {})}
+                      onClick={() => toggleFilter("gaps")}
+                    >
+                      {t("torrentsPage.chip.gaps")}
+                    </Chip>
+                  ) : null}
+                </div>
               ) : null}
-              {offerGaps ? (
-                <Chip
-                  active={gapsOn}
-                  disabled={!hasResults}
-                  {...(hasResults ? { count: format.number(gapCount) } : {})}
-                  onClick={() => toggleFilter("gaps")}
+              <Field
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                icon={ListFilter}
+                aria-label={t("torrentsPage.filter")}
+                placeholder={t("torrentsPage.filter")}
+                title={t("torrentsPage.filter.tip")}
+                disabled={!hasResults}
+                value={filterText}
+                className="w-40 @max-[640px]/pane:min-w-28 @max-[640px]/pane:flex-1"
+                onChange={(event) => setFilterText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && filterText !== "") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setFilterText("");
+                  }
+                }}
+                trailing={
+                  filterText === "" ? null : (
+                    <IconButton
+                      aria-label={t("torrentsPage.filter.clear")}
+                      icon={X}
+                      size="sm"
+                      onClick={() => setFilterText("")}
+                    />
+                  )
+                }
+              />
+              <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-3">
+                <span
+                  aria-live="polite"
+                  className="text-(length:--fs-13) text-text-2 tabular-nums @max-[640px]/pane:sr-only"
                 >
-                  {t("torrentsPage.chip.gaps")}
-                </Chip>
-              ) : null}
+                  {countText}
+                </span>
+                <div className="border-l border-line-edge pl-3 @max-[640px]/pane:border-0 @max-[640px]/pane:pl-0">
+                  <ReleaseProfileEditor active={profile} onChange={setProfile} />
+                </div>
+              </div>
             </div>
-          ) : null}
-          <Field
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            icon={ListFilter}
-            aria-label={t("torrentsPage.filter")}
-            placeholder={t("torrentsPage.filter")}
-            title={t("torrentsPage.filter.tip")}
-            disabled={!hasResults}
-            value={filterText}
-            className="ml-auto w-60 shrink-0 @max-[640px]/pane:ml-0 @max-[640px]/pane:w-full"
-            onChange={(event) => setFilterText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && filterText !== "") {
-                event.preventDefault();
-                event.stopPropagation();
-                setFilterText("");
-              }
-            }}
-            trailing={
-              filterText === "" ? null : (
-                <IconButton
-                  aria-label={t("torrentsPage.filter.clear")}
-                  icon={X}
-                  size="sm"
-                  onClick={() => setFilterText("")}
-                />
-              )
-            }
-          />
-        </div>
+          </div>
+        )}
       </div>
       {online ? null : (
         <div
@@ -669,12 +741,13 @@ function TorrentsContent() {
           <Button onClick={releases.retryAll}>{t("torrents.retryAll")}</Button>
         </div>
       )}
-      <div aria-busy={searching} className="flex min-h-0 flex-1 flex-col">
+      {ref === null ? null : <SourceIssues search={releases} />}
+      <div aria-busy={searching} className="flex min-h-40 flex-1 flex-col">
         {body}
       </div>
       <p
         data-testid="torrent-responsibility"
-        className="m-0 shrink-0 border-t border-solid border-line-section px-6 py-1.5 text-(length:--fs-12) text-text-muted @max-[640px]/pane:px-4"
+        className="mx-(--tr-inset) my-0 shrink-0 border-t border-solid border-line-section py-2 text-(length:--fs-12) text-text-muted"
       >
         {t("torrentsPage.responsibility")}
       </p>

@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 import { t } from "../../i18n/catalog";
 import { runRescan, useScanUiStore } from "../scan/scanActions";
 import { CollectionsView } from "./CollectionsView";
 import { currentLibraryBackend } from "./libraryBackend";
+import { SavedViews } from "./SavedViews";
+import { useSavedViews } from "./savedViews";
 import { LibraryToolbar } from "./LibraryToolbar";
 import { COLUMN_LABEL, columnFits, SWITCHABLE_COLUMNS } from "./libraryColumns";
 import { useLibraryStore } from "./libraryStore";
@@ -17,12 +19,12 @@ import { usePaneFit } from "./usePaneFit";
 const TYPES: readonly LibraryType[] = ["movies", "tv", "collections"];
 
 /** The search of the address, as the router validated it. */
-function searchOf(raw: unknown): { type: LibraryType | undefined; q: string } {
+function searchOf(raw: unknown): { type: LibraryType | undefined; q: string; saved: unknown } {
   const search = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const type = TYPES.find((entry) => entry === search.type);
   const q =
     typeof search.q === "string" ? search.q : typeof search.q === "number" ? String(search.q) : "";
-  return { type, q };
+  return { type, q, saved: search.saved };
 }
 
 /**
@@ -33,7 +35,7 @@ function searchOf(raw: unknown): { type: LibraryType | undefined; q: string } {
  */
 export function LibraryPage() {
   const navigate = useNavigate();
-  const { type: routed, q } = searchOf(useSearch({ strict: false }));
+  const { type: routed, q, saved } = searchOf(useSearch({ strict: false }));
   const remembered = useLibraryStore((store) => store.type);
   const type = routed ?? remembered;
   const store = useLibraryStore.getState();
@@ -42,6 +44,20 @@ export function LibraryPage() {
   const scanning = useScanUiStore((scan) => scan.starting);
   const sectionRef = useRef<HTMLElement>(null);
   const fit = usePaneFit(sectionRef);
+
+  const views = useSavedViews();
+  // Only apply a preset after navigation succeeds. Consume the key so a subsequent
+  // column change, a new search or a return from Details keeps the edited view.
+  useLayoutEffect(() => {
+    if (typeof saved !== "string") return;
+    const entry = views.find((item) => item.id === saved && item.type === type);
+    if (entry) useLibraryStore.getState().restoreView(entry.type, entry.layout, entry.posterSize);
+    void navigate({
+      to: "/library",
+      replace: true,
+      search: { type, q: entry?.text || q || undefined },
+    });
+  }, [navigate, saved, type, views, q]);
 
   const counts = useQuery({
     queryKey: LIBRARY_COUNTS_KEY,
@@ -74,6 +90,7 @@ export function LibraryPage() {
       className="relative flex h-full min-h-0 flex-col"
     >
       <LibraryToolbar
+        savedViews={titles ? <SavedViews type={type} text={q} /> : null}
         type={type}
         counts={{
           ...(counts.data === undefined

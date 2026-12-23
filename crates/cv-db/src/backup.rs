@@ -131,6 +131,24 @@ pub fn write(db: &Database, dir: &Path, date: NaiveDate) -> DbResult<PathBuf> {
     })
 }
 
+/// VACUUM INTO accepts an empty file. Reserve the name before writing any library
+/// data, so a permissive umask cannot expose the snapshot and a collision leaves
+/// the existing file untouched.
+pub(crate) fn reserve_snapshot(path: &Path) -> DbResult<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|source| DbError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(())
+}
+
 /// [`write`] with the check of the copy given, so a test can make it fail.
 pub(crate) fn write_checked(
     db: &Database,
@@ -146,6 +164,7 @@ pub(crate) fn write_checked(
     let target = dir.join(file_name(date));
     let partial = dir.join(format!("{}{PARTIAL}", file_name(date)));
 
+    reserve_snapshot(&partial)?;
     let written = copy(db.path(), &partial)
         .and_then(|()| {
             cv_fs::sync_file(&partial).map_err(|source| DbError::Io {
@@ -192,10 +211,18 @@ fn copy(db_path: &Path, to: &Path) -> DbResult<()> {
 /// # Errors
 /// The folder cannot be read.
 pub fn prune(dir: &Path, keep: usize) -> DbResult<usize> {
+    prune_except(dir, keep, None)
+}
+
+/// Keeps the daily snapshot selected for a pending restore in addition to normal retention.
+pub fn prune_except(dir: &Path, keep: usize, protected: Option<&str>) -> DbResult<usize> {
     let files = daily_files(dir)?;
     let old = files.len().saturating_sub(keep);
     let mut removed = 0;
     for path in &files[..old] {
+        if protected.is_some_and(|name| path.file_name().is_some_and(|part| part == name)) {
+            continue;
+        }
         match cv_fs::remove_own_file(path) {
             Ok(()) => removed += 1,
             Err(error) => {

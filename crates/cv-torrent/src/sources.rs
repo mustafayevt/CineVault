@@ -61,6 +61,45 @@ where
     Ok(out)
 }
 
+/// A malformed object should not discard its neighbours. Read one record at a time
+/// so an entire page of untyped JSON need not be kept in memory. A syntactically
+/// invalid page or one made entirely of undecodable records still fails the request.
+fn valid_rows<'de, D, T>(decoder: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    struct Rows<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: serde::de::DeserializeOwned> serde::de::Visitor<'de> for Rows<T> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a list of records")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut rows = Vec::new();
+            let mut skipped = false;
+            while let Some(value) = seq.next_element::<Value>()? {
+                if value.is_object()
+                    && let Ok(row) = serde_json::from_value(value)
+                {
+                    rows.push(row);
+                } else {
+                    skipped = true;
+                }
+            }
+            if skipped && rows.is_empty() {
+                return Err(serde::de::Error::custom("no readable records in the list"));
+            }
+            Ok(rows)
+        }
+    }
+
+    decoder.deserialize_seq(Rows(std::marker::PhantomData))
+}
+
 /// A whole number that a site may send as a JSON number or as a string.
 pub(crate) fn flexible_u64(value: Option<&Value>) -> Option<u64> {
     match value? {

@@ -135,7 +135,7 @@ pub(crate) fn write_keys(conn: &Connection, id: i64) -> DbResult<()> {
     let Some([title, english, original, sort, localized]) = titles else {
         return Ok(());
     };
-    conn.prepare_cached("UPDATE item SET search_title = ?2, search_alt = ?3 WHERE id = ?1")?
+    conn.prepare_cached("UPDATE item SET search_title = ?2, search_alt = ?3, copy_title = CASE WHEN kind = 'movie' THEN fold_copy_key(title) END WHERE id = ?1")?
         .execute(params![
             id,
             key_of(&[&title, &english]),

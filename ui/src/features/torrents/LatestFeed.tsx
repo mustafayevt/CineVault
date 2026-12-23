@@ -11,10 +11,10 @@ import { Skeleton } from "../../components/Skeleton";
 import type { TableSort } from "../../components/Table";
 import { Tag } from "../../components/Tag";
 import { t } from "../../i18n/catalog";
-import { useFormat } from "../../i18n/useFormat";
 import { FeedPanel } from "./FeedPanel";
+import { ReleaseQualityFilter } from "./ReleaseQualityFilter";
 import { ReleaseTable } from "./ReleaseTable";
-import { TIERS, sortReleases, tierCounts, tierOf, useFeedSort } from "./releaseSort";
+import { sortReleases, tierOf, useFeedSort } from "./releaseSort";
 import type { FeedRow, TitleHit, TorrentRelease } from "./torrentBackend";
 import { siteName } from "./torrentModel";
 import { columnsBesidePanel, isLowQuality } from "./feedView";
@@ -58,7 +58,6 @@ interface LatestFeedProps {
  * double-click opens the side panel, which looks the title up only then.
  */
 export function LatestFeed({ view, onView, onSearch, onCount }: LatestFeedProps) {
-  const format = useFormat();
   const feed = useLatestFeed(view.kind, true);
   const [sort, setSort] = useFeedSort();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -74,7 +73,6 @@ export function LatestFeed({ view, onView, onSearch, onCount }: LatestFeedProps)
     () => visible.map((row): TorrentRelease => ({ ...row.release, upgrade: null })),
     [visible],
   );
-  const counts = useMemo(() => tierCounts(releases), [releases]);
   const shown = useMemo(() => {
     const inTier =
       view.tier === "all" ? releases : releases.filter((release) => tierOf(release) === view.tier);
@@ -261,7 +259,7 @@ export function LatestFeed({ view, onView, onSearch, onCount }: LatestFeedProps)
 
   return (
     <div data-testid="latest-feed" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-6 pt-3 pb-2 @max-[640px]/pane:px-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-(--tr-inset) py-4 @max-[640px]/pane:py-2">
         <SegmentedControl
           aria-label={t("torrentsFeed.kind")}
           value={view.kind}
@@ -275,29 +273,11 @@ export function LatestFeed({ view, onView, onSearch, onCount }: LatestFeedProps)
             { value: "tv", label: t("torrentsFeed.kind.tv") },
           ]}
         />
-        <div
-          role="group"
-          aria-label={t("torrentsPage.chips")}
-          className="flex items-center gap-1.5"
-        >
-          <Chip
-            active={view.tier === "all"}
-            {...(releases.length > 0 ? { count: format.number(releases.length) } : {})}
-            onClick={() => onView({ ...view, tier: "all" })}
-          >
-            {t("torrentsPage.chip.all")}
-          </Chip>
-          {TIERS.map((tier) => (
-            <Chip
-              key={tier}
-              active={view.tier === tier}
-              {...(releases.length > 0 ? { count: format.number(counts[tier]) } : {})}
-              onClick={() => onView({ ...view, tier })}
-            >
-              {tier}
-            </Chip>
-          ))}
-        </div>
+        <ReleaseQualityFilter
+          releases={releases}
+          value={view.tier}
+          onChange={(tier) => onView({ ...view, tier })}
+        />
         <Chip
           active={view.hideLow}
           title={t("torrentsFeed.hideLow.tip")}
@@ -334,7 +314,7 @@ export function LatestFeed({ view, onView, onSearch, onCount }: LatestFeedProps)
           {feed.firstLoad || feed.rows.length === 0 ? null : (
             <div
               data-testid="feed-status"
-              className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-solid border-line-section px-6 py-2 text-(length:--fs-12) text-text-muted @max-[640px]/pane:px-4"
+              className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-solid border-line-section px-(--tr-inset) py-2 text-(length:--fs-12) text-text-muted"
             >
               {feed.loading ? (
                 <span role="status" className="flex items-center gap-1.5">

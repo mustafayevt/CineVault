@@ -12,7 +12,7 @@
 //! hashless row to a hash, the row takes the hash as its id and lists the old id in `absorbs`,
 //! so a consumer that replaces rows by id can drop the old one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::magnet::{PUBLIC_TRACKERS, build_magnet, normalise_info_hash, validate_magnet};
 use crate::model::{RawRelease, Release};
@@ -32,6 +32,7 @@ pub struct MergedRow {
 
 #[derive(Debug)]
 struct Entry {
+    replaced: bool,
     absorbs: Vec<String>,
     release: Release,
 }
@@ -73,26 +74,47 @@ impl MergeState {
     /// How many distinct releases there are.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.by_id.len()
     }
 
     /// Whether nothing was added.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.by_id.is_empty()
     }
 
     /// Every row, in the order the releases were first seen.
     #[must_use]
     pub fn rows(&self) -> Vec<MergedRow> {
-        self.entries.iter().map(Self::row_of).collect()
+        self.entries
+            .iter()
+            .filter(|entry| !entry.replaced)
+            .map(Self::row_of)
+            .collect()
     }
 
     fn row_of(entry: &Entry) -> MergedRow {
+        let mut release = entry.release.clone();
+        // Build the fallback only for display. A later source may supply the real
+        // link with its own trackers, which should take priority.
+        if release.magnet.is_none()
+            && let Some(hash) = &release.info_hash
+        {
+            let name = if release.name.len() > crate::magnet::MAX_MAGNET_LEN
+                || release.name.chars().any(char::is_control)
+            {
+                ""
+            } else {
+                &release.name
+            };
+            release.magnet = build_magnet(hash, name, &PUBLIC_TRACKERS)
+                .filter(|uri| uri.len() <= crate::magnet::MAX_MAGNET_LEN)
+                .or_else(|| build_magnet(hash, "", &PUBLIC_TRACKERS));
+        }
         MergedRow {
-            id: entry.release.id.clone(),
+            id: release.id.clone(),
             absorbs: entry.absorbs.clone(),
-            release: entry.release.clone(),
+            release,
         }
     }
 
@@ -105,6 +127,13 @@ impl MergeState {
     /// Adds a release and returns the row it ended up in (always one row; empty only when the
     /// release has no name, no hash and no link to say what it is).
     pub fn add(&mut self, raw: RawRelease) -> Vec<MergedRow> {
+        self.add_index(raw)
+            .map(|i| Self::row_of(&self.entries[i]))
+            .into_iter()
+            .collect()
+    }
+
+    fn add_index(&mut self, raw: RawRelease) -> Option<usize> {
         let hash = raw
             .info_hash
             .as_deref()
@@ -117,7 +146,7 @@ impl MergeState {
             });
         let normalised_name = normalise(&raw.name);
         if hash.is_none() && normalised_name.is_empty() {
-            return Vec::new();
+            return None;
         }
 
         let index = match &hash {
@@ -125,39 +154,100 @@ impl MergeState {
             None => self.place_hashless(&normalised_name, raw.size),
         };
         let index = index.unwrap_or_else(|| self.create(hash.as_deref(), &normalised_name, &raw));
+        // A second source may spell the same hashed release differently. Index that alias
+        // too so that a later hashless result with the second spelling can join it.
+        if hash.is_some() && !normalised_name.is_empty() {
+            let aliases = self.by_name.entry(normalised_name).or_default();
+            if !aliases.contains(&index) {
+                aliases.push(index);
+            }
+        }
         self.fold(index, raw, hash);
-        vec![Self::row_of(&self.entries[index])]
+        Some(index)
     }
 
     /// Adds many releases and returns the rows they touched, once each, in first-touch order,
     /// with each row as it is after the last addition.
     pub fn add_all(&mut self, raws: impl IntoIterator<Item = RawRelease>) -> Vec<MergedRow> {
+        self.add_page(raws).0
+    }
+
+    /// The feed advances only if the page added rows. A page can also retire an older
+    /// duplicate, so the change in total row count would underreport its contribution.
+    pub(crate) fn add_page(
+        &mut self,
+        raws: impl IntoIterator<Item = RawRelease>,
+    ) -> (Vec<MergedRow>, usize) {
+        let before = self.entries.len();
         let mut touched: Vec<usize> = Vec::new();
+        let mut seen = HashSet::new();
         for raw in raws {
-            let rows = self.add(raw);
-            if let Some(row) = rows.first()
-                && let Some(&index) = self.by_id.get(&row.id)
-                && !touched.contains(&index)
+            if let Some(index) = self.add_index(raw)
+                && seen.insert(index)
             {
                 touched.push(index);
             }
         }
-        touched
+        touched.retain(|&i| !self.entries[i].replaced);
+        let added = touched.iter().filter(|&&i| i >= before).count();
+        let rows = touched
             .into_iter()
             .map(|i| Self::row_of(&self.entries[i]))
-            .collect()
+            .collect();
+        (rows, added)
     }
 
     /// The row a hashed release belongs to: the row with that hash, else a hashless row with the
     /// same name and a size within tolerance.
-    fn place_hashed(&self, hash: &str, name: &str, size: Option<u64>) -> Option<usize> {
-        if let Some(&i) = self.by_id.get(hash) {
-            return Some(i);
+    fn place_hashed(&mut self, hash: &str, name: &str, size: Option<u64>) -> Option<usize> {
+        let by_hash = self.by_id.get(hash).copied();
+        let hashless = self.by_name.get(name).and_then(|rows| {
+            rows.iter().copied().find(|&i| {
+                let release = &self.entries[i].release;
+                release.info_hash.is_none() && within_tolerance(release.size, size)
+            })
+        });
+        if let (Some(target), Some(old)) = (by_hash, hashless) {
+            // A third source connects two rows that arrived independently. Keep
+            // indices stable for in-flight batches and retire the hashless row.
+            let prior = std::mem::take(&mut self.entries[old].release);
+            self.entries[old].replaced = true;
+            self.by_id.remove(&prior.id);
+            if let Some(rows) = self.by_name.get_mut(name) {
+                rows.retain(|&i| i != old);
+            }
+            let entry = &mut self.entries[target];
+            entry.absorbs.push(prior.id);
+            for source in prior.sources {
+                if !entry.release.sources.contains(&source) {
+                    entry.release.sources.push(source);
+                }
+            }
+            for page in prior.pages {
+                if !entry.release.pages.iter().any(|p| p.source == page.source) {
+                    entry.release.pages.push(page);
+                }
+            }
+            self.fold(
+                target,
+                RawRelease {
+                    name: prior.name,
+                    torrent_url: prior.torrent_url,
+                    size: prior.size,
+                    seeders: prior.seeders,
+                    leechers: prior.leechers,
+                    published: prior.published,
+                    imdb: prior.imdb,
+                    season: prior.season,
+                    episode: prior.episode,
+                    category: prior.category,
+                    files: prior.files,
+                    ..RawRelease::default()
+                },
+                None,
+            );
         }
-        self.by_name.get(name)?.iter().copied().find(|&i| {
-            let release = &self.entries[i].release;
-            release.info_hash.is_none() && within_tolerance(release.size, size)
-        })
+        by_hash.or(hashless)
     }
 
     /// The row a hashless release belongs to: any row with the same name and a size within
@@ -192,6 +282,7 @@ impl MergeState {
         }
         let index = self.entries.len();
         self.entries.push(Entry {
+            replaced: false,
             absorbs: Vec::new(),
             release: Release {
                 id: id.clone(),
@@ -249,7 +340,7 @@ impl MergeState {
         };
         release.size = release.size.or(raw.size);
         if release.torrent_url.is_none() {
-            release.torrent_url = raw.torrent_url.filter(|url| !url.trim().is_empty());
+            release.torrent_url = raw.torrent_url.as_deref().and_then(crate::model::web_page);
         }
         if release.imdb.is_none() {
             release.imdb = raw.imdb;
@@ -267,14 +358,10 @@ impl MergeState {
         // The first magnet link a source gave, when it is a usable one.
         if release.magnet.is_none()
             && let Some(magnet) = raw.magnet
-            && validate_magnet(&magnet).is_ok()
+            && validate_magnet(&magnet)
+                .is_ok_and(|parsed| release.info_hash.as_ref() == Some(&parsed.info_hash))
         {
             release.magnet = Some(magnet);
-        }
-        if release.magnet.is_none()
-            && let Some(hash) = &release.info_hash
-        {
-            release.magnet = build_magnet(hash, &release.name, &PUBLIC_TRACKERS);
         }
     }
 }
@@ -595,5 +682,94 @@ mod tests {
         ));
         let names: Vec<_> = state.rows().into_iter().map(|r| r.release.name).collect();
         assert_eq!(names, vec!["B.Movie", "A.Movie"]);
+    }
+
+    #[test]
+    fn an_alias_of_a_known_hash_also_identifies_a_later_hashless_row() {
+        let mut merge = MergeState::new();
+        let rows = merge.add_all([
+            raw("a", "Movie.2020", Some(HASH), Some(20)),
+            raw("b", "Movie.2020.Original", Some(HASH), Some(20)),
+            raw("c", "Movie.2020.Original", None, Some(20)),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].release.sources.len(), 3);
+    }
+
+    #[test]
+    fn a_conflicting_magnet_cannot_send_another_release() {
+        let mut merge = MergeState::new();
+        let mut row = raw("a", "Movie.2020", Some(HASH), Some(20));
+        row.magnet = Some(format!("magnet:?xt=urn:btih:{}", "a".repeat(40)));
+        let rows = merge.add(row);
+        let handoff = rows[0].release.magnet.as_deref().unwrap();
+        assert_eq!(validate_magnet(handoff).unwrap().info_hash, HASH);
+    }
+
+    #[test]
+    fn file_handoff_keeps_the_first_valid_web_address() {
+        let mut merge = MergeState::new();
+        for link in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://?missing-host",
+            "https://account:password@site.test/a",
+            "https://site.test/ok.torrent",
+        ] {
+            let mut row = raw("source", "Example", Some(HASH), None);
+            row.torrent_url = Some(link.into());
+            merge.add(row);
+        }
+        assert_eq!(
+            merge.rows()[0].release.torrent_url.as_deref(),
+            Some("https://site.test/ok.torrent")
+        );
+    }
+
+    #[test]
+    fn a_late_alias_folds_an_existing_hashless_row_and_preserves_its_fields() {
+        let mut merge = MergeState::new();
+        let mut prior = raw("c", "Movie.2020.Original", None, Some(20));
+        prior.seeders = Some(50);
+        prior.torrent_url = Some("https://example.test/file".to_owned());
+        let old_id = merge.add(prior.clone())[0].id.clone();
+        merge.add(raw("a", "Movie.2020", Some(HASH), Some(20)));
+        assert_eq!(merge.len(), 2);
+        let rows = merge.add_all([prior, raw("b", "Movie.2020.Original", Some(HASH), Some(20))]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(merge.len(), 1);
+        assert_eq!(rows, merge.rows());
+        assert!(merge.get(&old_id).is_none());
+        assert_eq!(rows[0].absorbs, vec![old_id]);
+        assert_eq!(rows[0].release.sources.len(), 3);
+        assert_eq!(rows[0].release.seeders, Some(50));
+        assert_eq!(
+            rows[0].release.torrent_url.as_deref(),
+            Some("https://example.test/file")
+        );
+    }
+
+    #[test]
+    fn a_page_that_retires_a_duplicate_still_counts_its_new_rows() {
+        let mut merge = MergeState::new();
+        merge.add(raw("a", "Movie", Some(HASH), Some(10)));
+        merge.add(raw("b", "Original", None, Some(10)));
+        let (_, added) = merge.add_page([
+            raw("c", "Original", Some(HASH), Some(10)),
+            raw("c", "Another", None, Some(10)),
+        ]);
+        assert_eq!(merge.len(), 2);
+        assert_eq!(added, 1);
+    }
+
+    #[test]
+    fn a_source_link_replaces_a_generated_fallback_and_long_names_stay_usable() {
+        let mut merge = MergeState::new();
+        let rows = merge.add(raw("a", &"x".repeat(9000), Some(HASH), None));
+        assert!(validate_magnet(rows[0].release.magnet.as_deref().unwrap()).is_ok());
+        let mut later = raw("b", "Movie.2020", Some(HASH), None);
+        later.magnet = Some(format!("magnet:?xt=urn:btih:{HASH}&dn=Mine"));
+        let rows = merge.add(later.clone());
+        assert_eq!(rows[0].release.magnet, later.magnet);
     }
 }

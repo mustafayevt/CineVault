@@ -42,8 +42,8 @@ hard-code colours.
 
 ## Strings, dates, numbers and sizes
 
-- No inline English in the shell: write `t("key", { param })` (from `src/i18n/catalog.ts`) and add the
-  message to `src/i18n/messages/en.ts`. Plurals: `{count, plural, one {# job} other {# jobs}}`.
-- Show dates, times, numbers and file sizes with `useFormat()` (or `<FileSize bytes>`), never
-  `toLocaleString()` or a shared `Intl` object. They follow Settings > General > Regional format and
-  Settings > Advanced > File size units (base 10: GB, base 2: GiB).
+- Use `t("key", { param })` from `src/i18n/catalog.ts`. Add each message to the relevant area
+  under `src/i18n/messages/en/` and its translations. See the [translation guide](src/i18n/README.md).
+- Format dates, times, numbers and file sizes with `useFormat()` or `<FileSize bytes>`. The
+  interface language and regional format are independent choices in Settings › Appearance.
+  The size unit preference still controls whether a file size uses base 10 or base 2.

@@ -118,8 +118,7 @@ pub enum Package {
 impl Package {
     pub const ALL: [Self; 3] = [Self::MediaInfo, Self::Ffmpeg, Self::IndexerService];
 
-    /// The packages the Tools page lists (the ones with a row), which a development fetch
-    /// downloads when no package is named.
+    /// The packages the Tools page lists. The development fetch helper uses `ALL`.
     pub const LISTED: [Self; 2] = [Self::MediaInfo, Self::Ffmpeg];
 
     /// The key in the manifest and the folder name under the tools folder.

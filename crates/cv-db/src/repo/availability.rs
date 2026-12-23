@@ -311,12 +311,38 @@ pub fn plan_availability_of(
     style: PathStyle,
     wanted: &dyn Fn(ItemId) -> bool,
 ) -> DbResult<AvailabilityPlan> {
+    plan_selected(conn, probe, style, wanted, None)
+}
+
+/// Plan only the selected items, excluding unrelated rows before decoding their paths and state.
+pub fn plan_availability_for_ids(
+    conn: &Connection,
+    probe: &dyn FileProbe,
+    style: PathStyle,
+    ids: &[ItemId],
+) -> DbResult<AvailabilityPlan> {
+    plan_selected(conn, probe, style, &|_| true, Some(ids))
+}
+
+fn plan_selected(
+    conn: &Connection,
+    probe: &dyn FileProbe,
+    style: PathStyle,
+    wanted: &dyn Fn(ItemId) -> bool,
+    ids: Option<&[ItemId]>,
+) -> DbResult<AvailabilityPlan> {
+    let selected = ids.map(serde_json::to_string).transpose()?;
+    let scope = if selected.is_some() {
+        "AND id IN (SELECT value FROM json_each(?1))"
+    } else {
+        "AND ?1 IS NULL"
+    };
     let candidates = conn
-        .prepare(
+        .prepare_cached(&format!(
             "SELECT id, kind, path, data_source, availability, availability_reason \
-             FROM item WHERE kind IN ('movie', 'show', 'episode') ORDER BY id",
-        )?
-        .query_map([], |r| {
+             FROM item WHERE kind IN ('movie', 'show', 'episode') {scope} ORDER BY id",
+        ))?
+        .query_map([selected], |r| {
             Ok(Candidate {
                 id: r.get(0)?,
                 kind: r.get(1)?,

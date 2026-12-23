@@ -1,4 +1,6 @@
 import { DetailRequestError } from "../detail/detailBackend";
+import type { EditBackend } from "../edit/editBackend";
+import { asDate, asList, asNumber, asText, indexFields } from "../edit/editModel";
 import { syntheticAvailability } from "../detail/syntheticDetail";
 import { syntheticScrapedLifecycle } from "../lifecycle/syntheticLifecycle";
 import type { DetailVideo, NfoPreview } from "../detail/detailBackend";
@@ -52,6 +54,7 @@ interface Seed {
   aired: string;
   plot: string;
   height?: number;
+  tags?: string[];
   thumb?: boolean;
   isNew?: boolean;
   file?: string;
@@ -116,6 +119,7 @@ const SEEDS: readonly Seed[] = [
     title: "Hello, Ms. Cobel",
     aired: "2025-01-17",
     plot: "Mark returns to the office with new rules.",
+    tags: ["Season premiere", "Return to work"],
     thumb: true,
     isNew: true,
     file: "Severance - S02E01 - Hello, Ms. Cobel.mkv",
@@ -378,7 +382,7 @@ export function syntheticShowDetail(
     data_source: "D:\\Shows",
     source_label: "Shows",
     note: "",
-    tags: [],
+    tags: ["Workplace", "Memory", "Identity"],
     ordering,
     backdrop: image(1, BACKDROP_HASH),
     logo: null,
@@ -558,7 +562,7 @@ export function syntheticEpisodeDetail(
     data_source: "D:\\Shows",
     source_label: "Shows",
     note: "",
-    tags: [],
+    tags: [...(seed?.tags ?? [])],
     numbers:
       row === null
         ? []
@@ -679,20 +683,23 @@ function syntheticShowNfo(): NfoPreview {
   };
 }
 
-function syntheticEpisodeNfo(): NfoPreview {
+function syntheticEpisodeNfo(detail: EpisodeDetail): NfoPreview {
+  const xml = (value: string) =>
+    value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   return {
     text: [
       '<?xml version="1.0" encoding="utf-8" standalone="yes"?>',
       "<!--created by CineVault for Kodi-->",
       "<episodedetails>",
-      "  <title>Half Loop</title>",
-      "  <season>1</season>",
-      "  <episode>2</episode>",
-      "  <aired>2022-02-18</aired>",
+      `  <title>${xml(detail.title)}</title>`,
+      `  <plot>${xml(detail.plot)}</plot>`,
+      `  <season>${detail.season}</season>`,
+      `  <episode>${detail.number}</episode>`,
+      `  <aired>${detail.first_aired ?? ""}</aired>`,
       "</episodedetails>",
     ].join("\n"),
     format: "Kodi",
-    path: `${SEASON_ONE_FOLDER}\\Severance - S01E02 - Half Loop.nfo`,
+    path: `${detail.folder}\\${detail.files[0]?.name ?? ""}`,
     sync: "differs",
     file_text: null,
   };
@@ -705,7 +712,7 @@ const SYNTHETIC_ORDERINGS: readonly ShowOrdering[] = [
   { ordering: "absolute", name: "", label: "Absolute order" },
 ];
 
-export function createSyntheticTvBackend(): TvBackend {
+export function createSyntheticTvBackend(edits?: EditBackend): TvBackend {
   const watched = new Set<string>();
   let active: ShowOrdering = SYNTHETIC_ORDERINGS[0] as ShowOrdering;
   const checkShow = (id: string): void => {
@@ -713,23 +720,56 @@ export function createSyntheticTvBackend(): TvBackend {
       throw new DetailRequestError("not_found", "That show is not in the library any more.");
     }
   };
+  // In the browser, reflect the editor's in-memory changes in the detail, season and NFO.
+  const episode = async (id: string) => {
+    const detail = syntheticEpisodeDetail(id, watched);
+    if (!edits) return detail;
+    const saved = await edits.load({ kind: "episode", id });
+    const fields = indexFields(saved.fields);
+    detail.title = asText(fields.get("title")?.value);
+    detail.plot = asText(fields.get("plot")?.value);
+    detail.tags = [...asList(fields.get("tags")?.value)];
+    detail.first_aired = asDate(fields.get("first_aired")?.value) || null;
+    detail.runtime_minutes = asNumber(fields.get("runtime")?.value) ?? 0;
+    const ratings = fields.get("ratings")?.value;
+    if (ratings?.type === "ratings") {
+      detail.ratings = ratings.ratings.map((row) => ({ ...row, fetched_at_ms: 0 }));
+    }
+    detail.locked = saved.item_locked;
+    const crew = fields.get("crew")?.value;
+    if (crew?.type === "people") {
+      detail.directors = crew.people
+        .filter((person) => person.kind === "director")
+        .map((person) => person.name);
+      detail.writers = crew.people
+        .filter((person) => person.kind === "writer")
+        .map((person) => person.name);
+    }
+    return detail;
+  };
   return {
-    show: (id) =>
-      Promise.resolve().then(() => {
-        checkShow(id);
-        return syntheticShowDetail(Date.now(), watched, active.ordering);
-      }),
-    episode: (id) => Promise.resolve().then(() => syntheticEpisodeDetail(id, watched)),
+    show: async (id) => {
+      checkShow(id);
+      const show = syntheticShowDetail(Date.now(), watched, active.ordering);
+      if (edits) {
+        const saved = await edits.load({ kind: "show", id });
+        show.tags = [...asList(indexFields(saved.fields).get("tags")?.value)];
+        await Promise.all(
+          show.episodes.map(async (row) => {
+            const { title, plot, first_aired, runtime_minutes } = await episode(row.id);
+            Object.assign(row, { title, plot, first_aired, runtime_minutes });
+          }),
+        );
+      }
+      return show;
+    },
+    episode,
     showNfo: (id) =>
       Promise.resolve().then(() => {
         checkShow(id);
         return syntheticShowNfo();
       }),
-    episodeNfo: (id) =>
-      Promise.resolve().then(() => {
-        syntheticEpisodeDetail(id, watched);
-        return syntheticEpisodeNfo();
-      }),
+    episodeNfo: async (id) => syntheticEpisodeNfo(await episode(id)),
     setWatched: (ids, next) =>
       Promise.resolve().then(() => {
         const previous = [];
@@ -807,17 +847,22 @@ export function createSyntheticTvBackend(): TvBackend {
           missing: 0,
         };
       }),
-    scrapeEpisode: (episodeId) =>
-      Promise.resolve().then(() => {
-        const seed = SEEDS[Number(episodeId) - SYNTHETIC_EPISODE_BASE];
-        if (seed === undefined) {
-          throw new DetailRequestError(
-            "no_match",
-            "The provider's list has nothing for this episode. Search it by title.",
-          );
-        }
-        return { written: ["title", "plot"], locked_fields: [], kept: [], item_locked: false };
-      }),
+    scrapeEpisode: async (episodeId) => {
+      const seed = SEEDS[Number(episodeId) - SYNTHETIC_EPISODE_BASE];
+      if (seed === undefined) {
+        throw new DetailRequestError(
+          "no_match",
+          "The provider's list has nothing for this episode. Search it by title.",
+        );
+      }
+      const item = await edits?.load({ kind: "episode", id: episodeId });
+      const locked_fields = item?.locked_fields ?? [];
+      const item_locked = item?.item_locked ?? false;
+      const written = item_locked
+        ? []
+        : ["title", "plot"].filter((key) => !locked_fields.includes(key));
+      return { written, locked_fields, kept: [], item_locked };
+    },
   };
 }
 

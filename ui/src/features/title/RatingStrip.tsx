@@ -26,7 +26,7 @@ function withValues(ratings: readonly DetailRatingDto[]): RatingBadgeData[] {
 }
 
 /**
- * The ratings of a title page: each source's value at 16/700 with its mark beside it, 22px apart,
+ * The ratings of a title page: each source's value with its mark beside it,
  * the preferred source first. A rating whose source names a page is a link that
  * opens it in the browser. Sources with no value are left out; Settings says why.
  */
@@ -38,7 +38,7 @@ export function RatingStrip({ ratings, link }: RatingStripProps) {
   return (
     <ul
       aria-label={t("ratings.badges")}
-      className="m-0 flex list-none flex-wrap gap-x-[22px] gap-y-2 p-0"
+      className="m-0 flex list-none flex-wrap gap-x-4 gap-y-2 p-0"
     >
       {shown.map((rating) => {
         const url = ratingPageUrl(rating.source, link, rating.url);
@@ -58,7 +58,7 @@ export function RatingStrip({ ratings, link }: RatingStripProps) {
           <li
             key={rating.source}
             data-source={rating.source}
-            className="flex items-center gap-[7px]"
+            className="flex items-center @min-[860px]/pane:not-first:border-l @min-[860px]/pane:not-first:border-line-kbd @min-[860px]/pane:not-first:pl-4"
           >
             {url === null ? (
               <span title={badgeHint(rating, format)} className="flex items-center gap-[7px]">
@@ -74,7 +74,7 @@ export function RatingStrip({ ratings, link }: RatingStripProps) {
                   event.preventDefault();
                   void openRatingPage(url, name);
                 }}
-                className="cv-hoverable flex items-center gap-[7px] text-inherit no-underline hover:opacity-80"
+                className="cv-hoverable flex items-center gap-[7px] rounded-(--r-4) text-inherit no-underline hover:underline hover:underline-offset-4"
               >
                 {body}
               </a>

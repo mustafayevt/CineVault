@@ -8,15 +8,18 @@ import {
 
 import { ArtworkPage } from "./features/artwork/ArtworkPage";
 import { validateArtworkSearch } from "./features/artwork/artworkSearch";
+import { GapsPage } from "./features/gaps/GapsPage";
 import { DrivesPage } from "./features/drives/DrivesPage";
 import { validateDrivesSearch } from "./features/drives/drivesSearch";
 import { HistoryPage } from "./features/history/HistoryPage";
 import { ReleaseNotesPage } from "./features/changelog/ReleaseNotesPage";
 import { LibraryPage } from "./features/library/LibraryPage";
-import { MovieEditPage, ShowEditPage } from "./features/edit/EditDetailsPage";
+import { EpisodeEditPage, MovieEditPage, ShowEditPage } from "./features/edit/EditDetailsPage";
+import { SeasonEditPage } from "./features/edit/SeasonEditPage";
 import { ComparePage } from "./features/copies/ComparePage";
 import { MoviePage } from "./features/movie/MoviePage";
 import { ShowPage } from "./features/show/ShowPage";
+import { EpisodePage } from "./features/show/EpisodePanel";
 import { FirstRunGate } from "./features/onboarding/FirstRunGate";
 import { RenamePage } from "./features/rename/RenamePage";
 import { validateRenameSearch } from "./features/rename/renameSearch";
@@ -26,6 +29,7 @@ import { validateScrapeSearch } from "./features/scrape/scrapeSearch";
 import { NetworkSharePage } from "./features/shares/NetworkSharePage";
 import { validateNetworkShareSearch } from "./features/shares/shareMode";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { SubtitlePage } from "./features/subtitles/SubtitlePage";
 import { TorrentsPage } from "./features/torrents/TorrentsPage";
 import { validateTorrentsSearch, validateWishlistSearch } from "./features/torrents/torrentsSearch";
 import { WishlistPage } from "./features/torrents/WishlistPage";
@@ -41,6 +45,7 @@ export type LibraryType = "movies" | "tv" | "collections";
 
 /** The search of `/library`: the type, and the title bar's search text. */
 export interface LibrarySearch {
+  saved?: string;
   type?: LibraryType;
   q?: string | number;
 }
@@ -51,6 +56,7 @@ export function validateLibrarySearch(search: Record<string, unknown>): LibraryS
     ...(search.type === "movies" || search.type === "tv" || search.type === "collections"
       ? { type: search.type }
       : {}),
+    ...(typeof search.saved === "string" ? { saved: search.saved } : {}),
     ...(typeof search.q === "string" || typeof search.q === "number" ? { q: search.q } : {}),
   };
 }
@@ -81,6 +87,12 @@ const movieRoute = createRoute({
   component: MoviePage,
 });
 
+const subtitleRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/subtitles/$itemId",
+  component: SubtitlePage,
+});
+
 const movieCopiesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/movies/$movieId/copies",
@@ -103,6 +115,24 @@ const showRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/tv/$showId",
   component: ShowPage,
+});
+
+const episodeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/tv/$showId/episode/$episodeId",
+  component: EpisodePage,
+});
+
+const episodeEditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/tv/$showId/episode/$episodeId/edit",
+  component: EpisodeEditPage,
+});
+
+const seasonEditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/tv/$showId/season/$seasonNumber/edit",
+  component: SeasonEditPage,
 });
 
 const scrapeRoute = createRoute({
@@ -133,6 +163,12 @@ const renameRoute = createRoute({
   // `?ids=1,2` limits the page to those titles.
   validateSearch: validateRenameSearch,
   component: RenamePage,
+});
+
+const gapsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/gaps",
+  component: GapsPage,
 });
 
 const drivesRoute = createRoute({
@@ -244,15 +280,6 @@ const legacySeasonRoute = createRoute({
   },
 });
 
-const legacyEpisodeRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/tv/$showId/episode/$episodeId",
-  // Episodes open inline on the show page now.
-  beforeLoad: ({ params }) => {
-    throw redirect({ to: "/tv/$showId", params: { showId: params.showId }, replace: true });
-  },
-});
-
 /** An address of the old Settings pages: it opens the section of the one Settings page that has its content. */
 function settingsRedirect<Path extends string>(path: Path, section: string | undefined) {
   return createRoute({
@@ -282,14 +309,19 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   libraryRoute,
   movieRoute,
+  subtitleRoute,
   movieEditRoute,
   movieCopiesRoute,
   showEditRoute,
   showRoute,
+  episodeRoute,
+  episodeEditRoute,
+  seasonEditRoute,
   scrapeRoute,
   matchRoute,
   artworkRoute,
   renameRoute,
+  gapsRoute,
   drivesRoute,
   torrentsRoute,
   wishlistRoute,
@@ -301,7 +333,6 @@ const routeTree = rootRoute.addChildren([
   welcomeRoute,
   ...devRoutes,
   legacySeasonRoute,
-  legacyEpisodeRoute,
   legacyKeyboardRoute,
   legacyLibrarySourcesRoute,
   legacyToolsRoute,

@@ -22,6 +22,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::boot::Boot;
 
+#[cfg(debug_assertions)]
 fn small(n: impl TryInto<u32>) -> u32 {
     n.try_into().unwrap_or(u32::MAX)
 }

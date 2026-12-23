@@ -29,6 +29,9 @@ pub const MOVIE_CATEGORIES: &str = "201,207,211";
 pub const TV_CATEGORIES: &str = "205,208,212";
 
 #[derive(Debug, Deserialize)]
+struct Answer(#[serde(deserialize_with = "super::valid_rows")] Vec<Row>);
+
+#[derive(Debug, Deserialize)]
 struct Row {
     id: Option<serde_json::Value>,
     name: Option<String>,
@@ -89,7 +92,7 @@ fn read_row(row: Row) -> Option<RawRelease> {
 }
 
 /// Rows of one answer; the "No results returned" row and unreadable rows are left out.
-fn read_answer(rows: Vec<Row>) -> Vec<RawRelease> {
+fn read_answer(Answer(rows): Answer) -> Vec<RawRelease> {
     rows.into_iter().filter_map(read_row).collect()
 }
 
@@ -143,7 +146,7 @@ impl TorrentSource for ApibaySource {
         run_text_queries(query, context, |text| {
             let url = url.clone();
             async move {
-                let rows: Vec<Row> = self
+                let rows: Answer = self
                     .http
                     .get_json(&url, &[("q", &text), ("cat", categories)])
                     .await?;
@@ -177,7 +180,7 @@ impl TorrentSource for ApibaySource {
             let url = url.clone();
             async move {
                 // `page=0` matters: without it the site sometimes answers "No results".
-                let rows: Vec<Row> = self
+                let rows: Answer = self
                     .http
                     .get_json(&url, &[("q", &text), ("page", "0")])
                     .await?;
@@ -252,5 +255,14 @@ mod tests {
         assert_eq!(found[0].published, None);
         assert_eq!(found[0].imdb, None);
         assert_eq!(found[0].seeders, None);
+    }
+
+    #[test]
+    fn malformed_rows_are_isolated_but_a_broken_response_fails() {
+        let page = r#"[null,{"name":1},{"name":"Example","info_hash":"0123456789abcdef0123456789abcdef01234567"}]"#;
+        assert_eq!(rows(page).len(), 1);
+        assert!(serde_json::from_str::<Answer>("[null,0]").is_err());
+        assert!(serde_json::from_str::<Answer>("[{},").is_err());
+        assert!(rows("[]").is_empty());
     }
 }

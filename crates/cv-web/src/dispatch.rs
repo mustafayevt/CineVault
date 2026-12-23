@@ -37,6 +37,8 @@ pub(crate) fn bad_request(error: impl std::fmt::Display) -> Value {
 const BROWSER_ACCESS_ONLY_AT_THE_COMPUTER: &str =
     "Browser access is managed in CineVault's Settings on the computer that runs it.";
 
+const SUBTITLES_DESKTOP_ONLY: &str = "Subtitle downloads are available in the desktop app.";
+
 /// What a browser hears when it asks to connect a network share.
 const NETWORK_SHARES_ONLY_BY_THE_INSTALLER: &str = "Network shares are connected on the server by its installer; then add the folder with Add folder…";
 
@@ -416,6 +418,29 @@ async fn run_command(state: &WebState, cmd: &str, args: &Value, client: &str) ->
         }
 
         // ---- settings --------------------------------------------------------------------
+        "manage_backups" => {
+            use cv_ipc::backups::BackupActionDto;
+            let action: BackupActionDto = arg(args, "action")?;
+            if !state.auth.has_password() || !action.allowed_in_browser() {
+                return Err(Value::String(HOST_SETTING.to_owned()));
+            }
+            if matches!(action, BackupActionDto::Schedule { .. }) {
+                let password: Option<String> = arg(args, "password")?;
+                if !state
+                    .auth
+                    .check_password(password.as_deref().unwrap_or_default())
+                    .await
+                {
+                    return Err(Value::String(
+                        "Restore needs the current owner password.".to_owned(),
+                    ));
+                }
+            }
+            cv_ipc::backups::manage_backups(Arc::clone(&state.services), action)
+                .await
+                .map_err(Value::String)
+                .and_then(to_value)
+        }
         "get_settings" => {
             let settings = Arc::clone(&state.commands);
             on_blocking(move || to_value(cv_ipc::settings::get_settings(&settings.settings)))
@@ -524,6 +549,13 @@ async fn run_command(state: &WebState, cmd: &str, args: &Value, client: &str) ->
                 .map_err(command_error)
                 .and_then(to_value)
         }
+        "list_library_index" => {
+            let query: LibraryQueryDto = arg(args, "query")?;
+            cv_ipc::library::list_library_index(reader(state), query)
+                .await
+                .map_err(command_error)
+                .and_then(to_value)
+        }
         "list_library_rows" => {
             let query: LibraryQueryDto = arg(args, "query")?;
             let offset: u32 = arg(args, "offset")?;
@@ -534,6 +566,10 @@ async fn run_command(state: &WebState, cmd: &str, args: &Value, client: &str) ->
                 .and_then(to_value)
         }
         "library_counts" => library_counts(reader(state))
+            .await
+            .map_err(command_error)
+            .and_then(to_value),
+        "library_gaps" => cv_ipc::library::library_gaps(reader(state))
             .await
             .map_err(command_error)
             .and_then(to_value),
@@ -881,6 +917,40 @@ async fn run_command(state: &WebState, cmd: &str, args: &Value, client: &str) ->
             .await
             .map_err(command_error)
             .and_then(to_value)
+        }
+        "save_episode_edit" => {
+            let entry = cv_ipc::edit::EpisodeEditDto {
+                id: arg(args, "id")?,
+                changes: arg(args, "changes")?,
+                protect: arg(args, "protect")?,
+                unprotect: arg(args, "unprotect")?,
+            };
+            cv_ipc::edit::save_episode_edit(
+                library,
+                &commands.nfo,
+                &commands.edit,
+                &commands.settings,
+                entry,
+            )
+            .await
+            .map_err(command_error)
+            .and_then(to_value)
+        }
+        "save_episode_edits" => cv_ipc::edit::save_episode_edits(
+            library,
+            &commands.nfo,
+            &commands.edit,
+            &commands.settings,
+            arg(args, "edits")?,
+        )
+        .await
+        .map_err(command_error)
+        .and_then(to_value),
+        "preview_episode_edit" => {
+            cv_ipc::episode_scrape::preview_episode_edit(&commands.episode_scrape, arg(args, "id")?)
+                .await
+                .map_err(command_error)
+                .and_then(to_value)
         }
         "set_field_lock" => {
             let id: String = arg(args, "id")?;
@@ -2187,6 +2257,11 @@ async fn run_command(state: &WebState, cmd: &str, args: &Value, client: &str) ->
         "sign_out_browsers" => Err(not_applicable(BROWSER_ACCESS_ONLY_AT_THE_COMPUTER)),
         "set_start_at_login" => Err(not_applicable(BROWSER_ACCESS_ONLY_AT_THE_COMPUTER)),
         // Network shares are connected on the server by its installer, never from a browser.
+        "subtitles_configured" => Err(not_applicable(SUBTITLES_DESKTOP_ONLY)),
+        "configure_subtitles" => Err(not_applicable(SUBTITLES_DESKTOP_ONLY)),
+        "subtitle_target" => Err(not_applicable(SUBTITLES_DESKTOP_ONLY)),
+        "search_subtitles" => Err(not_applicable(SUBTITLES_DESKTOP_ONLY)),
+        "download_subtitle" => Err(not_applicable(SUBTITLES_DESKTOP_ONLY)),
         "network_share_support" => Err(not_applicable(NETWORK_SHARES_ONLY_BY_THE_INSTALLER)),
         "connect_network_share" => Err(not_applicable(NETWORK_SHARES_ONLY_BY_THE_INSTALLER)),
         "connect_network_share_again" => Err(not_applicable(NETWORK_SHARES_ONLY_BY_THE_INSTALLER)),

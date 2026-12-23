@@ -7,7 +7,12 @@ import type { PreviewRowDto } from "../../bindings";
 import { Button } from "../../components/Button";
 import { Checkbox } from "../../components/Checkbox";
 import { SegmentedControl } from "../../components/SegmentedControl";
-import { Skeleton } from "../../components/Skeleton";
+import {
+  WorkspaceEmpty,
+  WorkspaceError,
+  WorkspaceLoading,
+  WorkspaceToolbar,
+} from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { useMediaInfoRead } from "../movie/useMediaInfoRead";
@@ -49,17 +54,14 @@ function Pattern({ label, text }: { label: string; text: string }) {
 
 function Empty({ selection }: { selection: boolean }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-      <h2 className="m-0 text-(length:--fs-16) font-(weight:--fw-700)">
-        {t("renamePage.empty.title")}
-      </h2>
-      <p className="m-0 max-w-[48ch] text-text-2">
-        {selection ? t("renamePage.empty.selection") : t("renamePage.empty.body")}
-      </p>
+    <WorkspaceEmpty
+      heading={t("renamePage.empty.title")}
+      description={selection ? t("renamePage.empty.selection") : t("renamePage.empty.body")}
+    >
       <Link to="/settings" search={{ section: "naming" }} className="cv-link">
         {t("renamePage.empty.edit")}
       </Link>
-    </div>
+    </WorkspaceEmpty>
   );
 }
 
@@ -68,15 +70,14 @@ function MetadataOnly() {
   return (
     <section aria-label={t("renamePage.region")} className="relative flex h-full min-h-0 flex-col">
       <h1 className="sr-only">{t("renamePage.region")}</h1>
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-        <h2 className="m-0 text-(length:--fs-16) font-(weight:--fw-700)">
-          {t("renamePage.metadataOnly.title")}
-        </h2>
-        <p className="m-0 max-w-[48ch] text-text-2">{t("renamePage.metadataOnly.body")}</p>
+      <WorkspaceEmpty
+        heading={t("renamePage.metadataOnly.title")}
+        description={t("renamePage.metadataOnly.body")}
+      >
         <Link to="/settings" search={{ section: "naming" }} className="cv-link">
           {t("renamePage.metadataOnly.open")}
         </Link>
-      </div>
+      </WorkspaceEmpty>
     </section>
   );
 }
@@ -190,11 +191,7 @@ function RenamePlan() {
   return (
     <section aria-label={t("renamePage.region")} className="relative flex h-full min-h-0 flex-col">
       <h1 className="sr-only">{t("renamePage.region")}</h1>
-      <div className="relative flex h-12 shrink-0 items-center gap-2.5 px-6 @max-[640px]/pane:px-4">
-        <span
-          aria-hidden="true"
-          className="absolute right-6 bottom-0 left-6 h-px bg-line-section @max-[640px]/pane:right-4 @max-[640px]/pane:left-4"
-        />
+      <WorkspaceToolbar wrap>
         <SegmentedControl<Family>
           aria-label={t("renamePage.tabs")}
           value={family}
@@ -230,7 +227,7 @@ function RenamePlan() {
         >
           {t("renamePage.edit")}
         </Link>
-      </div>
+      </WorkspaceToolbar>
 
       {problem === undefined ? null : (
         <p role="alert" className="m-0 px-6 pt-3 text-warn">
@@ -239,26 +236,21 @@ function RenamePlan() {
       )}
 
       {plan.error !== null && preview === null ? (
-        <div role="alert" className="flex flex-col items-start gap-2 px-6 pt-4">
-          <p className="m-0 text-danger">
-            {t("renamePage.error", {
-              message: plan.error instanceof Error ? plan.error.message : String(plan.error),
-            })}
-          </p>
-          <Button onClick={plan.refetch}>{t("renamePage.retry")}</Button>
-        </div>
+        <WorkspaceError
+          message={t("renamePage.error", {
+            message: plan.error instanceof Error ? plan.error.message : String(plan.error),
+          })}
+          retry={t("renamePage.retry")}
+          onRetry={plan.refetch}
+        />
       ) : plan.loading && preview === null ? (
-        <div aria-busy="true" className="flex flex-col gap-2 px-6 pt-4">
-          {[0, 1, 2].map((n) => (
-            <Skeleton key={n} shape="line" width="100%" height="56px" />
-          ))}
-        </div>
+        <WorkspaceLoading label={t("renamePage.region")} rows={3} rowHeight="56px" />
       ) : listed.length === 0 ? (
         <Empty selection={scope !== null} />
       ) : (
         <>
           <div
-            className={`grid h-[30px] shrink-0 items-center border-b border-solid border-line-section px-6 text-(length:--fs-12) font-(weight:--fw-600) text-text-muted @max-[860px]/pane:gap-x-2 @max-[640px]/pane:px-4 ${ROW_COLUMNS}`}
+            className={`grid h-(--h-thead) shrink-0 items-center border-b border-solid border-line-section px-6 text-(length:--fs-12) font-(weight:--fw-600) text-text-muted @max-[860px]/pane:gap-x-2 @max-[640px]/pane:px-4 ${ROW_COLUMNS}`}
           >
             <span>
               <Checkbox

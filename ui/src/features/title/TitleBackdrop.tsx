@@ -36,8 +36,11 @@ export function TitleBackdrop({ height, children }: TitleBackdropProps) {
     };
     // Where the page column starts in the layer: the sharp artwork begins there.
     const measure = () => {
-      const left = scroller.getBoundingClientRect().left - slot.getBoundingClientRect().left;
-      element.style.setProperty("--content-left", `${left}px`);
+      const column = scroller.getBoundingClientRect();
+      const layer = slot.getBoundingClientRect();
+      element.style.setProperty("--content-left", `${column.left - layer.left}px`);
+      // Keep the fade aligned with the artwork as the shell switches between bar heights.
+      element.style.setProperty("--content-top", `${column.top - layer.top}px`);
     };
     follow();
     measure();

@@ -6,7 +6,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -107,6 +107,7 @@ describe("the Settings page frame", () => {
     if (second === undefined || last === undefined) throw new Error("no index entries");
 
     await user.click(second);
+    expect(sections[1]).toHaveFocus();
     expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 300 }));
     // The last section cannot reach the top: the pane stops at the end of its content, and
     // nothing outside the pane scrolls.
@@ -289,6 +290,50 @@ describe("Settings, Naming", () => {
     for (const token of ["Show", "Season00", "Episode00", "EpisodeTitle", "Channels", "HDR"]) {
       expect(within(tv).getByRole("button", { name: `{${token}}` })).toBeVisible();
     }
+  });
+
+  it("inserts the chosen file size format without changing other templates", async () => {
+    setProvidersBackend(recordingBackend());
+    await renderSettings();
+    const field = await templateField("Movie folder");
+    await waitFor(() => expect(field).toBeEnabled());
+    const before = (field as HTMLInputElement).value;
+    const buttons = screen.getAllByRole("button", { name: "{FileSize}" });
+    expect(buttons).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText("File size unit"), { target: { value: "GiB" } });
+    fireEvent.change(screen.getByLabelText("Decimal places"), { target: { value: "1" } });
+    (field as HTMLInputElement).setSelectionRange(before.length, before.length);
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Tokens for Movie folder" })).getByRole("button", {
+        name: "{FileSize}",
+      }),
+    );
+    expect(field).toHaveValue(before + "{FileSize:GiB:1}");
+    await waitFor(() => expect(screen.getByText(/20\.0 GiB/)).toBeVisible());
+    expect(screen.getByLabelText("Movie file template")).toHaveValue(
+      "{Title}{ - Edition?} ({Year})",
+    );
+  });
+
+  it("keeps pending edits to both templates when leaving Naming immediately", async () => {
+    const backend = createSyntheticOrganizeBackend();
+    setOrganizeBackend(backend);
+    setProvidersBackend(recordingBackend());
+    await renderSettings();
+    const folder = await templateField("Movie folder");
+    await waitFor(() => expect(folder).toBeEnabled());
+    fireEvent.change(folder, { target: { value: "{Title} folder" } });
+    fireEvent.change(screen.getByLabelText("Movie file template"), {
+      target: { value: "{Title} file" },
+    });
+    cleanup();
+    await waitFor(async () => {
+      const result = await backend.profiles();
+      expect(result.profiles.find((p) => p.id === result.active)?.patterns).toMatchObject({
+        movie_folder: "${title} folder",
+        movie_file: "${title} file",
+      });
+    });
   });
 
   describe("Style", () => {

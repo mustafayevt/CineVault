@@ -18,6 +18,15 @@ use std::process::ExitCode;
 
 use cv_media::tools::{Cancel, InstallPhase, Package, ToolState, ToolsManager, dev_cache_dir};
 
+/// The Settings list omits the indexer. Ask about every tool in the requested package.
+fn needs_download(manager: &ToolsManager, package: Package, force: bool) -> bool {
+    force
+        || package.tools().into_iter().any(|id| {
+            let status = manager.status_of(id);
+            status.state != ToolState::Ready || status.update_available
+        })
+}
+
 fn main() -> ExitCode {
     let mut dir = dev_cache_dir();
     let mut force = false;
@@ -48,12 +57,7 @@ fn main() -> ExitCode {
     println!("Tools folder: {}", dir.display());
     let mut failed = false;
     for package in packages {
-        let current = manager.status().into_iter().any(|status| {
-            status.id.package() == package
-                && status.state == ToolState::Ready
-                && !status.update_available
-        });
-        if current && !force {
+        if !needs_download(&manager, package, force) {
             println!("{package}: already installed");
             continue;
         }
@@ -76,7 +80,8 @@ fn main() -> ExitCode {
             }
         }
     }
-    for status in manager.status() {
+    for id in cv_media::tools::ToolId::ALL {
+        let status = manager.status_of(id);
         println!(
             "{:<10} {:<10} {}",
             status.id,
@@ -111,4 +116,45 @@ fn usage(problem: &str) -> ExitCode {
         usage_text()
     );
     ExitCode::from(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cv_media::tools::{Manifest, Platform, ToolId};
+    use std::fs;
+
+    #[test]
+    fn a_current_indexer_is_skipped_even_though_settings_hides_it() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = ToolsManager::with_manifest(
+            root.path(),
+            Manifest::embedded(),
+            Some(Platform::LinuxX64),
+        );
+        let package = Package::IndexerService;
+        assert!(needs_download(&manager, package, false));
+        let version = manager
+            .status_of(ToolId::IndexerService)
+            .pinned_version
+            .unwrap();
+        let dir = root.path().join(package.as_str()).join(&version);
+        fs::create_dir_all(&dir).unwrap();
+        let record = serde_json::json!({
+            "package": package.as_str(), "version": version, "platform": "linux-x86_64",
+            "files": [{ "tool": package.as_str(), "name": "jackett", "size": 4 }]
+        });
+        fs::write(dir.join("install.json"), record.to_string()).unwrap();
+        fs::write(dir.join("jackett"), b"tool").unwrap();
+        assert!(
+            !manager
+                .status()
+                .iter()
+                .any(|s| s.id == ToolId::IndexerService)
+        );
+        assert!(!needs_download(&manager, package, false));
+        assert!(needs_download(&manager, package, true));
+        fs::write(dir.join("jackett"), b"broken").unwrap();
+        assert!(needs_download(&manager, package, false));
+    }
 }

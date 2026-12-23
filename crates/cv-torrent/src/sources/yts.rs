@@ -34,7 +34,7 @@ struct Answer {
 
 #[derive(Debug, Deserialize)]
 struct Data {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::valid_rows")]
     movies: Vec<Movie>,
     movie_count: Option<serde_json::Value>,
 }
@@ -45,7 +45,7 @@ struct Movie {
     imdb_code: Option<String>,
     title: Option<String>,
     title_long: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::valid_rows")]
     torrents: Vec<Torrent>,
 }
 
@@ -68,8 +68,15 @@ fn name_of(movie: &Movie, torrent: &Torrent) -> Option<String> {
     let title = movie
         .title_long
         .as_deref()
-        .or(movie.title.as_deref())?
-        .trim();
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            movie
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })?;
     let mut name = title.to_owned();
     for part in [&torrent.quality, &torrent.kind, &torrent.video_codec] {
         if let Some(part) = part.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
@@ -123,10 +130,7 @@ fn releases_of(movie: &Movie) -> Vec<RawRelease> {
             source: Some(SourceId(ID.to_owned())),
             name,
             info_hash: Some(info_hash),
-            torrent_url: torrent
-                .url
-                .clone()
-                .filter(|u| u.starts_with("http://") || u.starts_with("https://")),
+            torrent_url: torrent.url.as_deref().and_then(crate::model::web_page),
             size: flexible_u64(torrent.size_bytes.as_ref()),
             seeders: flexible_u32(torrent.seeds.as_ref()),
             leechers: flexible_u32(torrent.peers.as_ref()),
@@ -322,5 +326,16 @@ mod tests {
         )
         .unwrap();
         assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn a_broken_movie_or_quality_does_not_erase_other_releases() {
+        let page = r#"{"data":{"movies":[null,{"title":false},{"title":"Example","title_long":" ","torrents":[
+            {"hash":1},null,{"hash":"0123456789abcdef0123456789abcdef01234567"}
+        ]}]}}"#;
+        let rows = parse_answer(answer(page), "tt1").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Example YTS");
+        assert!(serde_json::from_str::<Answer>(r#"{"data":{"movies":[null,false]}}"#).is_err());
     }
 }

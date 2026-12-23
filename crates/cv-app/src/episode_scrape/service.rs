@@ -403,6 +403,32 @@ impl EpisodeScraper {
             .ok_or(EpisodeScrapeError::NoCounterpart)
     }
 
+    /// Resolves the same provider entry as a scrape without updating local data.
+    ///
+    /// # Errors
+    /// Fails if the episode or its provider counterpart cannot be found or loaded.
+    pub async fn preview_episode(
+        &self,
+        episode: ItemId,
+        provider: &dyn MetadataProvider,
+        request: &RequestOptions,
+    ) -> Result<Item> {
+        let show = self.show_of_episode(episode)?;
+        let fetched = fetch_for_show(&self.db, show, provider, request).await?;
+        let local = read(&self.db, |conn| {
+            let title = show_of(conn, show)?.core.title;
+            get_item(conn, episode)?
+                .and_then(|item| local_of(&title, &item))
+                .ok_or(EpisodeScrapeError::EpisodeNotFound)
+        })?;
+        let matches = match_episodes(&[local], &fetched.list, &fetched.group);
+        let pair = matches
+            .pairs
+            .first()
+            .ok_or(EpisodeScrapeError::NoCounterpart)?;
+        Ok(fetched.list[pair.provider].clone())
+    }
+
     /// The entries of the show's episode list whose title fits `query`, best first.
     ///
     /// # Errors
@@ -552,6 +578,17 @@ impl EpisodeScrapeService {
         let p = self.prepare(self.show_of_episode(episode)?, choice)?;
         p.scraper
             .scrape_episode(episode, p.provider.as_ref(), &p.request, &p.options)
+            .await
+    }
+
+    /// Reads an episode for comparison without applying a scrape.
+    ///
+    /// # Errors
+    /// See [`EpisodeScraper::preview_episode`].
+    pub async fn preview_episode(&self, episode: ItemId) -> Result<Item> {
+        let p = self.prepare(self.show_of_episode(episode)?, &ScrapeOverride::default())?;
+        p.scraper
+            .preview_episode(episode, p.provider.as_ref(), &p.request)
             .await
     }
 

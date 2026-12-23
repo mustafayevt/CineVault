@@ -274,6 +274,24 @@ describe("Settings, Library folders", () => {
 });
 
 describe("Settings, Appearance", () => {
+  it("selects a palette with arrows, restores Classic and keeps motion independent", async () => {
+    const user = userEvent.setup();
+    await renderSettings();
+    await act(() => useSettingsStore.getState().load());
+    const classic = await screen.findByRole("radio", { name: "Classic" });
+    expect(screen.getByRole("radio", { name: "Premiere" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Harbor" }));
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: "Grove" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Reduced" }));
+    await settleSettingSaves();
+    expect(useSettingsStore.getState().values["appearance.palette"]).toBe("grove");
+    expect(useSettingsStore.getState().values["appearance.motion"]).toBe("reduced");
+    await user.click(classic);
+    await settleSettingSaves();
+    expect(classic).toBeChecked();
+    expect(useSettingsStore.getState().values["appearance.motion"]).toBe("reduced");
+  });
   it("offers Light, Dark and Match Windows and applies the choice at once", async () => {
     const user = userEvent.setup();
     await renderSettings();

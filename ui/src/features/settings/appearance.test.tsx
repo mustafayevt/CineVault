@@ -18,10 +18,33 @@ afterEach(() => {
   native.setZoom.mockClear();
   const root = document.documentElement;
   delete root.dataset.motion;
+  delete root.dataset.palette;
   window.localStorage.removeItem(BOOT_LOOK_KEY);
 });
 
 describe("the look on start", () => {
+  it("keeps the previous palette while loading and safely resets unknown colors", () => {
+    window.localStorage.setItem(
+      BOOT_LOOK_KEY,
+      JSON.stringify({ theme: "light", motion: "system", palette: "iris" }),
+    );
+    useSettingsStore.setState({ values: {}, status: "loading" });
+    function View() {
+      useAppearance();
+      return null;
+    }
+    render(<View />);
+    expect(document.documentElement.dataset.palette).toBe("iris");
+    act(() =>
+      useSettingsStore.setState({ values: { "appearance.palette": "unknown" }, status: "ready" }),
+    );
+    expect(document.documentElement.dataset.palette).toBe("premiere");
+    act(() =>
+      useSettingsStore.setState({ values: { "appearance.palette": "harbor" }, status: "ready" }),
+    );
+    expect(readBootLook()?.palette).toBe("harbor");
+    expect(document.documentElement.dataset.palette).toBe("harbor");
+  });
   afterEach(() => {
     useSettingsStore.setState({ values: {}, status: "idle" });
   });

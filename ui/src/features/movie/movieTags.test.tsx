@@ -10,6 +10,12 @@ describe("MovieTags", () => {
     expect(screen.getByTestId("movie-tags").querySelectorAll("li")).toHaveLength(2);
   });
 
+  it("keeps every keyword in a large tag list selectable", () => {
+    const tags = Array.from({ length: 36 }, (_, i) => "Deep space " + i);
+    render(<MovieTags tags={tags} />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(tags.length);
+    expect(screen.getByText("Deep space 35")).toHaveClass("cv-selectable");
+  });
   it("renders nothing for a title without tags", () => {
     const { container } = render(<MovieTags tags={[]} />);
     expect(container.innerHTML).toBe("");

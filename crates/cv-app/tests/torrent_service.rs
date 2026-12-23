@@ -869,6 +869,7 @@ mod wishlist {
         id: SourceId,
         releases: Vec<(&'static str, &'static str, u64, u32)>,
         searches: Arc<AtomicUsize>,
+        during_search: Option<Box<dyn Fn() + Send + Sync>>,
         fail: bool,
     }
 
@@ -892,6 +893,9 @@ mod wishlist {
             _context: &SearchContext,
         ) -> Result<Vec<RawRelease>, SourceError> {
             self.searches.fetch_add(1, Ordering::SeqCst);
+            if let Some(edit) = &self.during_search {
+                edit();
+            }
             if self.fail {
                 return Err(SourceError::Timeout);
             }
@@ -927,6 +931,7 @@ mod wishlist {
             id: SourceId("shelf".to_owned()),
             releases: vec![(UHD_HASH, UHD, 58, 40), (WEB_HASH, WEB, 6, 300)],
             searches: Arc::clone(&searches),
+            during_search: None,
             fail,
         }));
         (lab, searches)
@@ -947,6 +952,131 @@ mod wishlist {
             scope: WishScope::Movie,
             criteria: uhd_remux(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_late_wishlist_response_does_not_stamp_an_edited_or_removed_entry() {
+        for remove in [false, true] {
+            let (lab, searches) = shelf_lab(false).await;
+            let id = lab.service.wishlist_add(heat()).await.unwrap();
+            let service = Arc::downgrade(&lab.service);
+            lab.service.set_extra_source(Arc::new(Shelf {
+                id: SourceId("shelf".into()),
+                releases: vec![(UHD_HASH, UHD, 58, 40)],
+                searches,
+                fail: false,
+                during_search: Some(Box::new(move || {
+                    let service = service.upgrade().unwrap();
+                    if remove {
+                        service.wishlist_remove(id).unwrap();
+                    } else {
+                        service
+                            .wishlist_update(
+                                id,
+                                WishScope::Movie,
+                                &WishCriteria {
+                                    min_seeders: Some(500),
+                                    ..WishCriteria::default()
+                                },
+                            )
+                            .unwrap();
+                    }
+                })),
+            }));
+            let report = lab.service.wishlist_check_at(false, 1000).await.unwrap();
+            assert_eq!(report.new_matches, 0);
+            let entries = lab.service.wishlist().unwrap();
+            if remove {
+                assert!(entries.is_empty());
+            } else {
+                assert_eq!(entries[0].checked_ms, None);
+                assert!(entries[0].matches.is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_match_write_is_immediately_retryable() {
+        let (lab, _) = shelf_lab(false).await;
+        lab.service.wishlist_add(heat()).await.unwrap();
+        lab.db
+            .write(|tx| {
+                tx.execute_batch(
+                    "CREATE TRIGGER reject_match BEFORE INSERT ON torrent_wishlist_match
+                    BEGIN SELECT RAISE(ABORT,'test'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(lab.service.wishlist_check_at(false, 1000).await.is_err());
+        assert_eq!(lab.service.wishlist().unwrap()[0].checked_ms, None);
+        lab.db
+            .write(|tx| {
+                tx.execute_batch("DROP TRIGGER reject_match")?;
+                Ok(())
+            })
+            .unwrap();
+        let report = lab.service.wishlist_check_at(true, 1001).await.unwrap();
+        assert_eq!(report.new_matches, 1);
+        assert_eq!(lab.service.wishlist().unwrap()[0].checked_ms, Some(1001));
+    }
+
+    #[tokio::test]
+    async fn manual_retry_clears_a_source_failure_without_waiting_for_the_next_check() {
+        let (lab, searches) = shelf_lab(true).await;
+        lab.service.wishlist_add(heat()).await.unwrap();
+        lab.service.wishlist_check_at(false, 1000).await.unwrap();
+        assert_eq!(
+            lab.service.wishlist().unwrap()[0].note,
+            Some(CheckNote::NoSource)
+        );
+
+        lab.service.set_extra_source(Arc::new(Shelf {
+            id: SourceId("shelf".into()),
+            releases: vec![(UHD_HASH, UHD, 58, 40)],
+            searches: Arc::clone(&searches),
+            fail: false,
+            during_search: None,
+        }));
+        let early = lab.service.wishlist_check_at(true, 1001).await.unwrap();
+        assert_eq!(early.checked, 0);
+        let manual = lab.service.wishlist_check_at(false, 1002).await.unwrap();
+        assert_eq!(manual.new_matches, 1);
+        assert_eq!(searches.load(Ordering::SeqCst), 2);
+        assert_eq!(lab.service.wishlist().unwrap()[0].note, None);
+    }
+
+    #[tokio::test]
+    async fn restored_matches_cannot_offer_conflicting_or_non_web_links() {
+        let (lab, _) = shelf_lab(false).await;
+        lab.service.wishlist_add(heat()).await.unwrap();
+        lab.service.wishlist_check_at(false, 1000).await.unwrap();
+        lab.db
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE torrent_wishlist_match SET magnet = ?1, torrent_url = 'file:///local'",
+                    [format!("magnet:?xt=urn:btih:{WEB_HASH}")],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let list = lab.service.wishlist().unwrap();
+        let saved = &list[0].matches[0];
+        assert_eq!(saved.key, UHD_HASH);
+        assert_eq!(saved.magnet, None);
+        assert_eq!(saved.torrent_url, None);
+    }
+
+    #[tokio::test]
+    async fn no_applicable_sources_is_not_a_successful_check() {
+        let (lab, _) = shelf_lab(false).await;
+        lab.service.remove_extra_source("shelf");
+        lab.service.wishlist_add(heat()).await.unwrap();
+        lab.service.wishlist_check_at(false, 1000).await.unwrap();
+        assert_eq!(
+            lab.service.wishlist().unwrap()[0].note,
+            Some(CheckNote::NoSource)
+        );
     }
 
     #[tokio::test]

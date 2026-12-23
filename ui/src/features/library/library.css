@@ -2,6 +2,10 @@
  * The Library grid: the poster the keyboard is on shows the focus ring, but only while the grid
  * itself has keyboard focus (:focus-visible), never after a mouse click. Tokens only.
  */
+.cv-poster-grid[data-current-shown="false"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
 .cv-poster-grid:focus-visible .cv-poster-cell[data-current="true"] [data-testid="poster-frame"] {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;

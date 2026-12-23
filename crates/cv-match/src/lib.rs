@@ -6,6 +6,7 @@
 //! - [`accept`]: the automatic-acceptance rules (threshold, tie rejection) and the data of a review item.
 
 pub mod accept;
+mod german;
 pub mod query;
 pub mod score;
 pub mod similarity;

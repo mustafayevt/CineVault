@@ -25,16 +25,20 @@
 - **TV shows.** Show, season and episode pages with missing and unaired episodes, specials and season artwork.
 - **Ratings side by side.** TMDB and IMDb with no key, plus Rotten Tomatoes, Metacritic, Letterboxd and Trakt with your own free OMDb or MDBList key.
 - **Search as you type.** Type in the search box and matching titles appear at once, grouped, with your recent searches and See all results. Punctuation, spacing, accents and small typos do not matter; messy release names still match, with a confidence score for every candidate.
+- **Saved views and library health.** Combine filters, pin a search with its layout and open it from the sidebar. Library health counts missing files, artwork, plots and subtitles across the full library. Select a count to review those titles.
+- **Subtitles on desktop.** Connect a personal OpenSubtitles.com account and API key in Settings → Providers. Open a movie or episode, inspect the tracks and choose a subtitle language, forced dialogue or hearing-impaired captions. Review the filename and download an SRT beside the video. See [Subtitle downloads](docs/subtitles.md) for quota, privacy and file safety.
 - **Library your way.** A poster grid with a size you choose, or a table with a Stage column whose columns you can move and resize. The Needs fixing filter lists the titles with no poster, fan art, clear logo or plot, or not scraped yet, so you can fix them in one go.
 - **Copies of a movie.** If the same movie is in the library twice (a 4K and a 1080p download, say), the Copies filter lists them, the Movie page has a tab for each copy, Compare puts them side by side with the better value of each row marked, and Keep this one deletes the other the way Delete always does. Keep both leaves them alone, and Rename gives each its own name, such as `- 2160p` and `- 1080p`.
 - **HDR details.** The Technical card shows the exact HDR format (Dolby Vision profile, HDR10+, HDR10, HLG), audio and file details read from the file.
 - **Drives with safe moves.** Free space per drive and Move to another drive: copy, verify, and only then do the originals go to the Recycle Bin (the Trash on Linux). Scan this folder and Scan again read one library folder or one title instead of every drive, and a scan counts in titles with the time left.
 - **Deleted files handled your way.** Delete sends a title to the Recycle Bin or Trash, a trash folder on each drive or a trash folder you choose, and old trash can be emptied automatically. Choosing "Delete permanently" there makes Delete erase a title, after a Yes or No that lists what goes.
 - **Activity, History and Undo.** Renames, moves, deletes, artwork and match changes are listed in History on the Activity page, each with Undo. Anything that needs you, such as a move that did not finish or a rejected API key, waits above it under Needs attention with its fix.
+- **Missing titles.** Review missing episodes and films across the library, filter by title or episode number, and see upcoming releases in date order. A dash in the Missing column means CineVault needs more information. Search for a release or open a Wishlist draft when the match is known. The list reads saved metadata. Refresh older film sets to collect upcoming dates.
 - **Collections.** A collection appears on its own once you own two or more films of the same set.
+- **Release profiles.** Rank results by quality, codecs, audio, size and seeders. Inspect a season pack to see additions, overlaps and remaining gaps. Retry a failed indexer without losing good results.
 - **Torrent search hand-off.** Pick a title from the suggestions, search its releases from inside the app, narrow them by words in their names (`remux atmos -x265`) and compare each with what you have, side by side; for a show, see which releases fill your missing episodes. CineVault hands the one you pick to your own torrent app. You are responsible for what you download and share.
 - **Wishlist.** Add a movie, a season or the next new episode of a show with the release you want (resolution, source, HDR, a size range, seeders). CineVault checks for it when it opens, shows new matches on Torrents with a count, and marks the title done once a copy that meets what you asked for arrives. A title you already have keeps being checked, with what you have shown on its entry. It never sends anything by itself.
-- **Desktop feel.** Light and dark themes that follow the system, zoom from 80% to 150%, keyboard chords for everyday actions, and a `cinevault` command line.
+- **Desktop feel.** Ctrl+K opens the command palette. Choose English, Azerbaijani, French, German, Italian, Brazilian Portuguese, Spanish or Turkish. Five color palettes support light and dark mode with system switching, zoom from 80% to 150%, keyboard chords for everyday actions, and a `cinevault` command line.
 - **Naming styles.** One Style control in Settings › Naming (Clean, Detailed, Media-server safe, Release info) fills the movie folder, movie file and TV episode templates; edit any of them to make your own. Release tokens keep the release group, tags and quality from the download's name. A Metadata only switch leaves every file and folder name alone and only writes NFOs and artwork; Rename after Scrape (off by default) renames a title as soon as it is scraped when its new names fit, with Undo. Each title can use its original or its localized title, and the file names of every artwork type are yours to choose (`poster.jpg`, `folder.jpg`, the movie's name in front, or several at once).
 - **Private by design.** You bring your own provider keys, kept in the OS credential store (the system keyring on Linux). No account, no telemetry.
 
@@ -44,13 +48,15 @@
    - **Linux (beta, 64-bit):** Ubuntu 22.04 or newer, Fedora 38 or newer. The AppImage needs FUSE 2 (`libfuse2t64` on Ubuntu 24.04): `chmod +x CineVault-x86_64.AppImage`, then open it; it updates itself from inside the app. Or install the `.deb` (`sudo apt install ./CineVault-amd64.deb`) or the `.rpm` (`sudo dnf install ./CineVault-x86_64.rpm`). If the window stays blank on some graphics drivers, start CineVault with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
    - **macOS:** a version is planned.
 2. **Add your folders and a free TMDB key.** The first-run screen asks where your movies and shows are, then for a [TMDB API key](https://www.themoviedb.org/settings/api) (free; the only key needed to Scrape). A folder on a NAS that wants its own user name and password is added with **Network share…** next to **Add folder…**; CineVault keeps the password in your system's credential store.
-3. **Scan, Scrape, Rename.** Scanning starts on its own. Scrape your titles, check the Rename preview, apply. Everything can be undone from History.
+3. **Scan, Scrape, Rename.** Scanning starts on its own. Scrape your titles, check the Rename preview, apply. Review History for available Undo actions. Keep a separate backup of your media.
 
 ## Backups
 
-Your library, its History and everything Undo needs live in `library.db` in CineVault's data folder (`%APPDATA%\CineVault` on Windows, `~/.local/share/CineVault` on Linux, the `data` folder beside a portable copy, or the folder you chose in Settings). While CineVault runs it keeps a checked copy of it every day in the `backups` folder there, as `library-YYYY-MM-DD.db`, and keeps the last seven. If backups keep failing for three days, Activity says so.
+Your library, its History and everything Undo needs live in `library.db` in CineVault's data folder (`%APPDATA%\CineVault` on Windows, `~/.local/share/CineVault` on Linux, the `data` folder beside a portable copy, or the folder you chose in Settings). By default, while CineVault runs it keeps a checked copy every day in the `backups` folder there, as `library-YYYY-MM-DD.db`, and keeps the last seven. If backups keep failing for three days, Activity says so.
 
-To bring one back:
+Open **Settings → Backups → Manage backups** to change the schedule or retention, make a manual copy with portable preferences, or try a restore. Choose **Verify and compare** to test a backup on a separate database and see which media files are missing or differ in size. Review the scope before scheduling a restore. The next restart saves a safety copy before applying the change. See [Backup and recovery](docs/backups.md) for encrypted transfers, command-line recovery and limits.
+
+If the app cannot open the library, you can also restore a daily copy by hand.
 
 1. Quit CineVault (or stop the server).
 2. In the data folder, rename `library.db` to `library-before-restore.db`, and move `library.db-wal` and `library.db-shm` aside if they are there.
@@ -144,7 +150,7 @@ command line exits with code 2 instead of writing behind the server's back.
   </tr>
   <tr>
     <td width="50%" valign="top"><img src=".github/assets/first-run.png" alt="The first-run setup asking where the movies and shows are"><br><sub>First run: add your folders, then your own provider keys</sub></td>
-    <td width="50%" valign="top"></td>
+    <td width="50%" valign="top"><img src=".github/assets/gaps.png" alt="Missing titles with missing episodes selected and actions to search or add to the Wishlist"><br><sub>Missing titles across film sets and TV shows</sub></td>
   </tr>
 </table>
 

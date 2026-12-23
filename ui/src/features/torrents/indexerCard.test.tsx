@@ -82,9 +82,12 @@ describe("the indexer service card", () => {
     );
     const row = (id: string) => list.querySelector<HTMLElement>(`[data-indexer="${id}"]`);
     expect(row("limetorrents")).toHaveTextContent("Working");
+    expect(row("limetorrents")).toHaveTextContent("Last successful contact");
     expect(row("1337x")).toHaveTextContent("Needs a challenge solver");
     expect(row("1337x")).toHaveTextContent("A browser challenge blocks it.");
     expect(row("torrentgalaxy")).toHaveTextContent("Unreachable");
+    expect(row("torrentgalaxy")).toHaveTextContent("No successful contact recorded");
+    expect(row("torrentgalaxy")).toHaveTextContent("Check your connection");
     for (const item of within(list).getAllByRole("listitem")) {
       expect(within(item).getByRole("switch")).toHaveAccessibleName();
     }

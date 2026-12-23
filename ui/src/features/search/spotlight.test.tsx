@@ -5,7 +5,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,6 +20,7 @@ import type {
   PersonHit,
 } from "../library/libraryBackend";
 import { highlightParts, highlightRanges, isSimilarOnly, matchScore } from "./highlight";
+import { SPOTLIGHT_PAUSE_MS } from "./useSpotlightResults";
 import {
   RECENT_LIMIT,
   pushOpenedTitle,
@@ -99,6 +100,9 @@ function renderBar(path = "/history") {
 }
 
 const field = () => screen.findByRole("combobox", { name: "Search library" });
+// Earlier rows deliberately remain visible until every group of the new search answers.
+const settledPanel = () =>
+  screen.findByRole("listbox", { name: "Search suggestions", busy: false });
 const optionNames = (panel: HTMLElement) =>
   within(panel)
     .getAllByRole("option")
@@ -117,9 +121,12 @@ describe("the suggestion panel under the title-bar search", () => {
     setLibraryBackend(fakeBackend().backend);
     const user = userEvent.setup();
     renderBar();
-    await user.type(await field(), "blade runner");
-    const panel = await screen.findByRole("listbox", { name: "Search suggestions" });
-    await within(panel).findByText("Top hit");
+    const input = await field();
+    await user.type(input, "blade");
+    expect(within(await settledPanel()).getAllByRole("group")).toHaveLength(5);
+    await user.type(input, " runner");
+    const panel = await settledPanel();
+    expect(within(panel).getByText("Top hit")).toBeVisible();
     // The best fit leads and leaves its own group; groups without hits are not drawn.
     expect(within(panel).getAllByRole("group")).toHaveLength(3);
     expect(within(panel).getByText("Movies")).toBeVisible();
@@ -138,8 +145,8 @@ describe("the suggestion panel under the title-bar search", () => {
     const user = userEvent.setup();
     renderBar();
     await user.type(await field(), "run");
-    const panel = await screen.findByRole("listbox");
-    await within(panel).findByText("Top hit");
+    const panel = await settledPanel();
+    expect(within(panel).getByText("Top hit")).toBeVisible();
     const marks = Array.from(panel.querySelectorAll("mark")).map((mark) => mark.textContent);
     expect(marks.length).toBeGreaterThan(0);
     expect(new Set(marks.map((mark) => mark?.toLowerCase()))).toEqual(new Set(["run"]));
@@ -148,33 +155,44 @@ describe("the suggestion panel under the title-bar search", () => {
   it("asks the library once for a burst of typing", async () => {
     const { backend, asked } = fakeBackend();
     setLibraryBackend(backend);
-    const user = userEvent.setup();
     renderBar();
-    await user.type(await field(), "blade");
-    await screen.findByRole("listbox");
+    const input = await field();
+    await userEvent.setup().click(input);
+    vi.useFakeTimers();
+    try {
+      for (const value of ["b", "bl", "bla", "blad", "blade"]) {
+        fireEvent.change(input, { target: { value } });
+      }
+      expect(asked).toHaveLength(0);
+      await act(() => vi.advanceTimersByTimeAsync(SPOTLIGHT_PAUSE_MS));
+    } finally {
+      vi.useRealTimers();
+    }
+    await settledPanel();
     expect(asked.filter((entry) => entry.kind === "movies").map((entry) => entry.search)).toEqual([
       "blade",
     ]);
   });
 
   it("keeps the last rows on screen while a newer search is out, then swaps them", async () => {
-    let release: () => void = () => undefined;
-    let hold = false;
-    const { backend } = fakeBackend({
-      gate: () => (hold ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve()),
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { backend, asked } = fakeBackend({
+      gate: (_kind, search) => (search === "heatx" ? held : Promise.resolve()),
     });
     setLibraryBackend(backend);
     const user = userEvent.setup();
     renderBar();
     await user.type(await field(), "heat");
-    const panel = await screen.findByRole("listbox");
+    const panel = await settledPanel();
     await within(panel).findByText("Heat");
-    hold = true;
     await user.type(screen.getByRole("combobox"), "x");
     // The new search is out; the old rows are still there, marked busy.
     await waitFor(() => expect(screen.getByRole("listbox")).toHaveAttribute("aria-busy", "true"));
     expect(within(screen.getByRole("listbox")).getByText("Heat")).toBeVisible();
-    hold = false;
+    await waitFor(() => expect(asked.filter((entry) => entry.search === "heatx")).toHaveLength(3));
     await act(async () => release());
     await waitFor(() => expect(screen.getByRole("listbox")).toHaveAttribute("aria-busy", "false"));
     expect(screen.queryByText("Heat")).toBeNull();
@@ -208,8 +226,8 @@ describe("keys in the suggestion panel", () => {
     renderBar();
     const input = await field();
     await user.type(input, "blade runner");
-    const panel = await screen.findByRole("listbox");
-    await within(panel).findByText("Top hit");
+    const panel = await settledPanel();
+    expect(within(panel).getByText("Top hit")).toBeVisible();
     const options = within(panel).getAllByRole("option");
     expect(input).not.toHaveAttribute("aria-activedescendant");
     await user.keyboard("{ArrowDown}");
@@ -229,7 +247,7 @@ describe("keys in the suggestion panel", () => {
     const user = userEvent.setup();
     const router = renderBar();
     await user.type(await field(), "heat");
-    await screen.findByText("Top hit");
+    expect(within(await settledPanel()).getByText("Top hit")).toBeVisible();
     await user.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/movies/m4"));
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -254,6 +272,34 @@ describe("keys in the suggestion panel", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/library"));
     expect(router.state.location.search).toEqual({ q: "blade" });
     expect(readRecentSearches()).toEqual(["blade"]);
+  });
+
+  it("previews natural filters and applies them only on selection", async () => {
+    setLibraryBackend(fakeBackend().backend);
+    const user = userEvent.setup();
+    const router = renderBar();
+    const input = await field();
+    fireEvent.change(input, { target: { value: "shows after 2019 under 30 minutes" } });
+    await user.click(input);
+    await screen.findByRole("option", { name: /year:>2019 runtime:<30/ });
+    expect(router.state.location.pathname).toBe("/history");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ q: "year:>2019 runtime:<30", type: "tv" }),
+    );
+    expect(readRecentSearches()).toEqual(["year:>2019 runtime:<30"]);
+  });
+
+  it("searches the original phrase when no suggestion is chosen", async () => {
+    setLibraryBackend(fakeBackend().backend);
+    const user = userEvent.setup();
+    const router = renderBar();
+    const input = await field();
+    await user.click(input);
+    fireEvent.change(input, { target: { value: "movies from 2010" } });
+    await screen.findByRole("option", { name: /year:2010/ });
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: "movies from 2010" }));
   });
 
   it("goes to the Library search from the See all row", async () => {

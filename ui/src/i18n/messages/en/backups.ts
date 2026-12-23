@@ -1,0 +1,45 @@
+export const backups = {
+  "backups.title": "Backups",
+  "backups.intro":
+    "Keep a copy of your catalogue, metadata and naming profiles. Videos, artwork files, passwords and machine-specific settings stay on this device.",
+  "backups.unavailable":
+    "Backup folder unavailable. Reconnect the drive or choose another folder on the host.",
+  "backups.open": "Manage backups",
+  "backups.refresh": "Refresh",
+  "backups.create": "Back up now",
+  "backups.created": "Verified and saved {name}",
+  "backups.schedule": "Automatic library backups",
+  "backups.scheduleHint":
+    "Automatic copies contain the library only. Retention applies to scheduled copies. Manual copies and safety copies stay until you remove them yourself.",
+  "backups.interval": "Days between copies",
+  "backups.keep": "Scheduled copies to keep",
+  "backups.folder": "Backup folder",
+  "backups.newFolder": "New parent folder",
+  "backups.folderHint":
+    "Choose an existing folder for a new private subfolder. Earlier copies stay in their original folder.",
+  "backups.default": "Use the default folder",
+  "backups.save": "Save schedule",
+  "backups.saved": "Backup schedule saved",
+  "backups.select": "Choose a backup",
+  "backups.empty": "No backups yet. Create a copy to get started.",
+  "backups.verify": "Verify and compare",
+  "backups.verified": "Restore drill passed",
+  "backups.counts": "Schema {schema} · {items} catalogue entries · {files} files checked",
+  "backups.changes": "{missing} missing · {changed} different size · {inaccessible} inaccessible",
+  "backups.jobs": "{count} unfinished jobs will be canceled to prevent replay.",
+  "backups.examples": "File differences (up to 10)",
+  "backups.scope": "What to restore",
+  "backups.library": "Library and metadata",
+  "backups.settings": "Portable preferences and profiles",
+  "backups.profiles": "Naming profiles and rules only",
+  "backups.warning":
+    "Restarting replaces the selected data, including changes made since this copy. CineVault saves a safety copy first. Your media files stay untouched.",
+  "backups.confirm": "I have reviewed this backup and trust its source.",
+  "backups.password": "Current owner password",
+  "backups.restore": "Restore on next restart",
+  "backups.pending": "Restore scheduled for {name}. Restart the app or server to apply it.",
+  "backups.cancel": "Cancel restore",
+  "backups.busy": "Working on backups…",
+  "backups.failed":
+    "Could not complete the backup operation. Check access to the backup folder and try again.",
+} as const;

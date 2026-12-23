@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NfoPanel } from "../movie/NfoPanel";
 import { SETTINGS, settingDef } from "../settings/schema";
 import { useNotificationStore } from "../notifications/notificationStore";
 import { useToastStore } from "../toasts/toastStore";
@@ -72,6 +73,66 @@ describe("Read NFO and Rewrite NFO actions", () => {
     expect(await screen.findByText("Undid the NFO changes (3 restored)")).toBeInTheDocument();
   });
 
+  it("lets the user inspect and import the external copy without writing the file", async () => {
+    const user = userEvent.setup();
+    backend.read.mockResolvedValue(result({ kind: "read", changed: 1, token: "read-undo" }));
+    const onRewrite = vi.fn();
+    render(
+      <NfoPanel
+        open
+        id="preview"
+        itemId="42"
+        nfo={{
+          text: "<title>Library</title>",
+          file_text: "<title>Edited</title>",
+          path: "/media/Heat.nfo",
+          sync: "external_change",
+          format: "Kodi",
+        }}
+        error={null}
+        onHide={vi.fn()}
+        onRewrite={onRewrite}
+      />,
+    );
+    await user.click(screen.getByText("View file on disk"));
+    expect(screen.getByText("<title>Edited</title>")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Read NFO" }));
+    expect(backend.read).toHaveBeenCalledWith(selectionScope(["42"]));
+    expect(onRewrite).not.toHaveBeenCalled();
+    expect(backend.rewrite).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit replacement of the reviewed file version", async () => {
+    const user = userEvent.setup();
+    backend.rewrite
+      .mockResolvedValueOnce(
+        result({
+          failed: 1,
+          notes: [
+            {
+              item: "3",
+              label: "Heat",
+              code: "external_change",
+              detail: "/media/Heat.nfo",
+              revision: "observed",
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(result({ changed: 1, token: "undo" }));
+    render(<ToastViewport platform="windows" />);
+    await act(() => runNfoAction("rewrite", selectionScope(["3"])));
+    expect(screen.getByRole("status")).toHaveTextContent("Heat · NFO changed outside CineVault");
+    expect(backend.rewrite).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Replace from library" }));
+    expect(backend.rewrite).toHaveBeenLastCalledWith({
+      kind: "reviewed",
+      id: "3",
+      revision: "observed",
+    });
+    expect(await screen.findByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+  });
+
   it("confirms a read with the number of titles and offers Undo", async () => {
     backend.read.mockResolvedValue(result({ kind: "read", changed: 1, token: "nfo-2-0" }));
     await act(() => runNfoAction("read", { kind: "selection", ids: ["1"] }));
@@ -97,8 +158,8 @@ describe("Read NFO and Rewrite NFO actions", () => {
         kept_foreign: 1,
         skipped: 1,
         notes: [
-          { item: "4", label: "Heat", code: "kept_foreign", detail: "" },
-          { item: "9", label: "Ronin", code: "skipped_folder_missing", detail: "" },
+          { item: "4", label: "Heat", code: "kept_foreign", detail: "", revision: null },
+          { item: "9", label: "Ronin", code: "skipped_folder_missing", detail: "", revision: null },
         ],
       }),
     );

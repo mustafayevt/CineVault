@@ -148,7 +148,7 @@ fn the_nfo_files_of_the_library_match_the_library() {
             }
             NfoSync::NotManaged => totals.not_managed += 1,
             NfoSync::NoTarget => totals.no_target += 1,
-            NfoSync::Differs => {
+            NfoSync::Differs | NfoSync::ExternalChange => {
                 if !scraped {
                     totals.unscraped_differs += 1;
                     continue;

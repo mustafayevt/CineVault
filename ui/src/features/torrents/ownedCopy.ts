@@ -247,15 +247,32 @@ function covered(span: TorrentEpisodeSpanDto, holdings: ShowHoldings): string[] 
   );
   if (span.firstSeason !== null && span.firstEpisode !== null) {
     const last = span.lastEpisode ?? span.firstEpisode;
-    const out: string[] = [];
-    for (let episode = span.firstEpisode; episode <= last; episode += 1) {
-      out.push(key(span.firstSeason, episode));
-    }
-    return out;
+    const season = span.firstSeason;
+    const first = span.firstEpisode;
+    return (holdings.bySeason.get(season) ?? [])
+      .filter((episode) => episode >= first && episode <= last)
+      .map((episode) => key(season, episode));
   }
   return seasons.flatMap((season) =>
     (holdings.bySeason.get(season) ?? []).map((episode) => key(season, episode)),
   );
+}
+
+/** Compare only known episodes. This describes the parsed release, not its actual files. */
+export function episodeCoverage(span: TorrentEpisodeSpanDto, holdings: ShowHoldings) {
+  const included = new Set(covered(span, holdings));
+  const adds: TorrentEpisodeRefDto[] = [];
+  const held: TorrentEpisodeRefDto[] = [];
+  const left: TorrentEpisodeRefDto[] = [];
+  for (const [season, episodes] of holdings.bySeason) {
+    for (const episode of episodes) {
+      const id = key(season, episode);
+      if (holdings.missing.has(id)) {
+        (included.has(id) ? adds : left).push({ season, episode });
+      } else if (included.has(id)) held.push({ season, episode });
+    }
+  }
+  return { adds, held, left };
 }
 
 /**

@@ -19,6 +19,10 @@ pub enum FileOutcome {
     KeptForeign,
     /// A managed NFO the naming set no longer includes was moved to the journal's trash.
     MovedToTrash,
+    /// Another tool changed this NFO. Replacement requires this exact review.
+    Conflict {
+        revision: String,
+    },
     Failed {
         message: String,
     },

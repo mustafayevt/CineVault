@@ -17,6 +17,8 @@
 //!
 //! Every command refuses with `notice_not_accepted` until the Torrent search notice is accepted.
 
+mod envelope;
+
 use std::path::{Path, PathBuf};
 
 use cv_app::torrents::{
@@ -77,7 +79,7 @@ fn handoff_error(message: &str, what: &str) -> TorrentCommandError {
             format!("No torrent app is set up for {what}."),
         )
     } else {
-        tracing::warn!(%message, "the system could not open a torrent hand-over");
+        tracing::warn!("the system could not open a torrent hand-over");
         TorrentCommandError::new("failed", "The torrent app could not be opened.")
     }
 }
@@ -118,8 +120,8 @@ pub fn open_page(
             "That is not a web page address.",
         ));
     };
-    handoff.open_url(&address).map_err(|message| {
-        tracing::warn!(%message, "the system could not open a release page");
+    handoff.open_url(&address).map_err(|_| {
+        tracing::warn!("the system could not open a release page");
         TorrentCommandError::new("failed", "The page could not be opened.")
     })
 }
@@ -128,38 +130,7 @@ pub fn open_page(
 /// top-level keys and holds an `info` dictionary.
 #[must_use]
 pub fn is_torrent_file(bytes: &[u8]) -> bool {
-    const KEYS: [&str; 10] = [
-        "announce",
-        "announce-list",
-        "info",
-        "comment",
-        "created by",
-        "creation date",
-        "encoding",
-        "url-list",
-        "nodes",
-        "httpseeds",
-    ];
-    if bytes.first() != Some(&b'd') {
-        return false;
-    }
-    let rest = &bytes[1..];
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits > 3 || rest.get(digits) != Some(&b':') {
-        return false;
-    }
-    let Some(length) = std::str::from_utf8(&rest[..digits])
-        .ok()
-        .and_then(|d| d.parse::<usize>().ok())
-    else {
-        return false;
-    };
-    let start = digits + 1;
-    let Some(key) = rest.get(start..start + length) else {
-        return false;
-    };
-    let first_key_ok = std::str::from_utf8(key).is_ok_and(|k| KEYS.contains(&k));
-    first_key_ok && bytes.windows(7).any(|w| w == b"4:infod")
+    envelope::valid(bytes)
 }
 
 /// A file name from a release name: letters, digits, dots, dashes and spaces, at most 80
@@ -188,11 +159,16 @@ pub fn torrent_file_name(name: &str) -> String {
 
 /// Empties the folder downloaded `.torrent` files wait in. Called when the app starts.
 pub fn clear_tmp(dir: &Path) {
+    if !dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_type().is_ok_and(|t| t.is_file()) {
+        if entry.file_type().is_ok_and(|t| t.is_file())
+            && entry.path().extension().is_some_and(|ext| ext == "torrent")
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -227,16 +203,46 @@ pub async fn open_torrent_file(
             "That address did not give a torrent file.",
         ));
     }
-    std::fs::create_dir_all(tmp_dir).map_err(|error| {
+    // The notice may have been revoked while the request was outstanding.
+    service.ensure_accepted()?;
+    let path = save_handoff(tmp_dir, name, &bytes).map_err(|error| {
         TorrentCommandError::new("failed", format!("The file could not be saved: {error}"))
     })?;
-    let path = tmp_dir.join(torrent_file_name(name));
-    std::fs::write(&path, &bytes).map_err(|error| {
-        TorrentCommandError::new("failed", format!("The file could not be saved: {error}"))
-    })?;
-    handoff
-        .open_path(&path)
-        .map_err(|message| handoff_error(&message, "torrent files"))
+    if let Err(message) = handoff.open_path(&path) {
+        let _ = std::fs::remove_file(&path);
+        return Err(handoff_error(&message, "torrent files"));
+    }
+    Ok(())
+}
+
+/// Another client may still be opening a file from a previous click. Never truncate it.
+fn save_handoff(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind, Write};
+    std::fs::create_dir_all(dir)?;
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err(Error::other("The temporary folder is unavailable."));
+    }
+    let file_name = torrent_file_name(name);
+    let stem = file_name.trim_end_matches(".torrent");
+    for n in 1..=1000 {
+        let path = if n == 1 {
+            dir.join(&file_name)
+        } else {
+            dir.join(format!("{stem} ({n}).torrent"))
+        };
+        let mut file = match std::fs::File::create_new(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(error);
+        }
+        return Ok(path);
+    }
+    Err(Error::other("Too many pending files with this name."))
 }
 
 fn download_error(error: &SourceError) -> TorrentCommandError {

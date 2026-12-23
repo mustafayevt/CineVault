@@ -55,13 +55,13 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="pill">New</span> Version <span data-version>1.7.0</span> for Windows and Linux</p>
+        <p class="eyebrow"><span class="pill">New</span> Version <span data-version>2.0.0</span> for Windows and Linux</p>
         <h1 id="hero-title">Every title<br>in its place.</h1>
         <p class="lede">A fast desktop library manager for your movies and TV shows. CineVault reads your folders, fills in details, ratings and artwork, writes complete NFO files for Kodi, Jellyfin and Emby, and tidies every name, with Undo for all of it.</p>
         <div class="cta">
           <a class="btn btn-lg" data-dl href="https://github.com/mustafayevt/CineVault/releases/latest/download/CineVault-setup-x64.exe">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5M7.25 10.5 12 15.25l4.75-4.75M4.75 19.25h14.5"/></svg>
-            <span class="btn-text"><span data-dl-label>Download for Windows</span><small data-dl-note>Version <span data-version>1.7.0</span>, <span data-size>18.5 MB</span></small></span>
+            <span class="btn-text"><span data-dl-label>Download for Windows</span><small data-dl-note>Version <span data-version>2.0.0</span></small></span>
           </a>
           <a class="btn btn-quiet btn-lg" href="#flow">See how it works</a>
         </div>
@@ -72,7 +72,7 @@
       <figure class="window window-hero reveal">
         <picture>
           <source srcset="img/library-light.webp" media="(prefers-color-scheme: light)">
-          <img src="img/library-dark.webp" width="1440" height="900" fetchpriority="high" alt="The CineVault Library: a grid of posters, each marked with its stage, the Movies, TV shows and Collections switch, the poster size control, filters for stage, drive, quality, problems and copies, and the sidebar with Scrape, Rename, Drives and Torrents above the free space of every drive">
+          <img src="img/library-dark.webp" width="1440" height="900" fetchpriority="high" alt="The CineVault Library: a grid of posters with titles, ratings, year and quality, the Movies, TV shows and Collections switch, the poster size control, filters for stage, drive, quality, problems and copies, and the sidebar with Scrape, Rename, Drives and Torrents above the free space of every drive">
         </picture>
       </figure>
     </div>
@@ -110,9 +110,9 @@
           <h2 id="f-library">Movies, shows and collections, at a glance</h2>
           <p>A poster grid whose size you choose, or a table with a Stage column where every column sorts. Drag a column header to move it and its edge to resize it. Filter by stage, drive, quality or problems.</p>
           <ul class="facts">
-            <li>Clear New, Scraped and Renamed tags on every title</li>
+            <li>Pin searches with their filters, layout and sort order</li>
             <li>Automatic collections, with the films you are missing</li>
-            <li>Problems filter for unmatched titles and missing files</li>
+            <li>Library health groups missing files, unmatched titles and missing subtitles</li>
             <li>Copies filter for the same movie twice: compare them side by side and keep the better one</li>
             <li>Needs fixing filter for titles with no poster, fan art, clear logo or plot, to fix them in one go</li>
           </ul>
@@ -135,6 +135,7 @@
           <ul class="facts">
             <li>Show, season and episode pages with season artwork</li>
             <li>Missing and not-yet-aired episodes marked on each season</li>
+            <li>Missing titles brings missing films and episodes together and lists upcoming releases by date. Select a gap to search or open a Wishlist draft.</li>
           </ul>
         </div>
         <figure class="window reveal">
@@ -154,7 +155,7 @@
           <p>Type in the search box at the top and matching titles appear at once, grouped as the top hit, movies, TV shows and collections, each with its stage. It forgives punctuation, accents and small typos, remembers your recent searches, and See all results opens the full list.</p>
           <ul class="facts">
             <li>Press Ctrl+F to jump to the search box</li>
-            <li>Arrow keys highlight a result and Enter opens it; Enter on its own searches the Library</li>
+            <li>Ctrl+K opens the command palette for pages, pinned views and settings</li>
           </ul>
         </div>
         <figure class="window reveal">
@@ -174,14 +175,14 @@
           <p>Plot, cast and crew, ratings side by side and the real video and audio formats read from the file. Every rating links to the movie's page on its site.</p>
           <ul class="facts">
             <li>TMDB with every Scrape and IMDb ratings with no key; Rotten Tomatoes, Metacritic, Letterboxd, Trakt and more with your own free OMDb or MDBList key</li>
-            <li>Resolution, HDR and Dolby Vision, audio formats and subtitles from the file</li>
+            <li>Inspect audio, HDR and subtitle tracks. Find matching SRT files with your OpenSubtitles.com account</li>
             <li>Pick any poster, fanart, logo, clear art, banner, disc art or thumb in the artwork picker</li>
           </ul>
         </div>
         <figure class="window reveal">
           <picture>
             <source srcset="img/movie-light.webp" media="(prefers-color-scheme: light)">
-            <img src="img/movie-dark.webp" width="1440" height="900" loading="lazy" alt="The movie page for Dune: Part Two: poster, ratings from TMDB, IMDb, Trakt, Letterboxd, Rotten Tomatoes and Metacritic, the action buttons, the plot, director and release facts, the cast and the Technical card with video, audio, subtitles and file">
+            <img src="img/movie-dark.webp" width="1440" height="900" loading="lazy" alt="Orbital with a fading backdrop, provider ratings, plot, tags and a technical summary of video, audio, subtitles and files">
           </picture>
         </figure>
       </div>
@@ -285,9 +286,9 @@
           <h2 id="f-torrents">Find a better copy</h2>
           <p>Search a movie or a show from inside the app: type a title and pick it from the suggestions. When you already have it, a card shows your copy, and each release says whether it is Better, Worse or the Same as yours, and why, side by side. CineVault only hands the release you pick to your own torrent app.</p>
           <ul class="facts">
-            <li>Results with quality, size, seeders, source and age, filtered by words in their names</li>
-            <li>Only better than mine, or for a show only the releases that fill a gap</li>
-            <li>Search a whole show, one season or one episode</li>
+            <li>Save release profiles and see how each result fits your preferences</li>
+            <li>Compare upgrades and check which episodes a season pack adds</li>
+            <li>Retry a failed source while keeping the other results</li>
           </ul>
           <p class="note">A short notice appears on your first visit: You are responsible for what you download and share.</p>
         </div>
@@ -379,7 +380,7 @@
       </header>
       <ul class="more-grid">
         <li class="reveal"><h3>Your media centre reads it</h3><p>NFO files and artwork in the Kodi, Jellyfin and Emby formats, kept up to date every time something changes.</p></li>
-        <li class="reveal"><h3>Light and dark</h3><p>Follows your system theme, with zoom from 80% to 150% for any screen.</p></li>
+        <li class="reveal"><h3>Make it yours</h3><p>Choose Premiere or four other palettes, follow light or dark mode, and zoom from 80% to 150%. The interface supports English, Azerbaijani, French, German, Italian, Brazilian Portuguese, Spanish or Turkish.</p></li>
         <li class="reveal"><h3>Quick with the keyboard</h3><p>Arrow keys, Enter, Delete, Esc and Ctrl+F for search cover the everyday work.</p></li>
         <li class="reveal"><h3>Private by design</h3><p>No account and no telemetry. Your own provider keys stay in the system's credential store or keyring.</p></li>
         <li class="reveal"><h3>Nothing lost</h3><p>Deletes go to the Recycle Bin or the system Trash, leftovers to a trash folder, and every rename can be undone.</p></li>
@@ -392,7 +393,7 @@
     <div class="wrap">
       <header class="section-head">
         <p class="kicker">Download</p>
-        <h2 id="dl-title">Get CineVault <span data-version>1.7.0</span></h2>
+        <h2 id="dl-title">Get CineVault <span data-version>2.0.0</span></h2>
         <p class="section-lede">Free and open source. Updates arrive inside the app, signed with the project key.</p>
       </header>
       <div class="dl-grid">
@@ -401,7 +402,7 @@
           <p>Windows 10 and 11, 64-bit, with Microsoft Edge WebView2 (built into Windows 11; the installer fetches it on Windows 10).</p>
           <a class="btn" data-dl-win href="https://github.com/mustafayevt/CineVault/releases/latest/download/CineVault-setup-x64.exe">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5M7.25 10.5 12 15.25l4.75-4.75M4.75 19.25h14.5"/></svg>
-            <span class="btn-text"><span>Installer</span><small><span data-size>18.5 MB</span></small></span>
+            <span class="btn-text"><span>Installer</span><small><span data-size>Windows x64</span></small></span>
           </a>
           <p class="alt">Or the <a class="link" href="https://github.com/mustafayevt/CineVault/releases/latest/download/CineVault-x64.msi">MSI installer</a> or the <a class="link" href="https://github.com/mustafayevt/CineVault/releases/latest/download/CineVault-portable-x64.zip">portable zip</a>, which keeps everything in its own folder.</p>
           <p class="alt">The Windows builds are not code-signed yet. If SmartScreen stops the installer the first time, choose More info, then Run anyway.</p>

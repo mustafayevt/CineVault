@@ -83,10 +83,19 @@ export function defaultScope(
   return { kind: "next", season: null, episode: null };
 }
 
-function wholeText(value: number | null, scale: number): string {
-  if (value === null) return "";
-  const scaled = value / scale;
-  return Number.isInteger(scaled) ? String(scaled) : String(Math.round(scaled * 10) / 10);
+/** Use the shortest decimal that maps back to the stored bytes. Ten decimal
+ * places in either GB or GiB resolve less than half a byte. */
+function sizeInput(bytes: number | null, unit: number): string {
+  if (bytes === null) return "";
+  const whole = Math.floor(bytes / unit);
+  const remainder = bytes % unit;
+  if (!remainder) return String(whole);
+  const fraction = remainder / unit;
+  for (let digits = 1; digits <= 10; digits++) {
+    const text = fraction.toFixed(digits);
+    if (Math.round(Number(text) * unit) === remainder) return String(whole) + text.slice(1);
+  }
+  return String(bytes / unit);
 }
 
 /** The editor's fields for a scope and criteria; `unit` is the bytes of the size unit. */
@@ -104,9 +113,9 @@ export function draftOf(scope: WishScope, criteria: WishCriteria, unit: number):
     resolution,
     sources: SOURCES.filter((source) => criteria.sources.includes(source)),
     hdr: criteria.hdr,
-    minSizeGb: wholeText(criteria.minSize ?? null, unit),
-    maxSizeGb: wholeText(criteria.maxSize, unit),
-    minSeeders: wholeText(criteria.minSeeders, 1),
+    minSizeGb: sizeInput(criteria.minSize ?? null, unit),
+    maxSizeGb: sizeInput(criteria.maxSize, unit),
+    minSeeders: criteria.minSeeders?.toString() ?? "",
   };
 }
 
@@ -116,6 +125,15 @@ function positive(text: string): number | null {
   if (trimmed === "") return null;
   const value = Number(trimmed);
   return Number.isFinite(value) && value > 0 ? value : Number.NaN;
+}
+
+function sizeBytes(text: string, unit: number): number | null {
+  const value = positive(text);
+  if (value === null || Number.isNaN(value)) return null;
+  // Keep the fraction separate so a large whole part cannot cost a byte of precision.
+  const parts = /^(\d+)[.,](\d+)$/.exec(text.trim());
+  if (parts) return Number(parts[1]) * unit + Math.round(Number("0." + parts[2]) * unit);
+  return Math.round(value * unit);
 }
 
 /** Why the editor cannot save, or `null` when it can. */
@@ -139,8 +157,6 @@ export function draftValue(
   draft: WishDraft,
   unit: number,
 ): { scope: WishScope; criteria: WishCriteria } {
-  const smallest = positive(draft.minSizeGb);
-  const size = positive(draft.maxSizeGb);
   const seeders = positive(draft.minSeeders);
   const scope: WishScope =
     draft.scope === "season"
@@ -154,8 +170,8 @@ export function draftValue(
       minResolution: draft.resolution === "any" ? null : draft.resolution,
       sources: [...draft.sources],
       hdr: draft.hdr,
-      minSize: smallest === null || Number.isNaN(smallest) ? null : Math.round(smallest * unit),
-      maxSize: size === null || Number.isNaN(size) ? null : Math.round(size * unit),
+      minSize: sizeBytes(draft.minSizeGb, unit),
+      maxSize: sizeBytes(draft.maxSizeGb, unit),
       minSeeders: seeders === null || Number.isNaN(seeders) ? null : seeders,
     },
   };

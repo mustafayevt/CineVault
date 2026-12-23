@@ -1215,3 +1215,60 @@ async fn accept_all_confident_is_one_history_entry_that_undoes_every_title() {
     assert_eq!(rig.lab.item(dune).core.ids.get("tmdb"), None);
     assert_eq!(rig.lab.item(alien).core.ids.get("tmdb"), None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn german_spelling_search_is_language_specific_and_preserves_literal_hits() {
+    let provider = arc(Scripted::new(
+        "scripted",
+        vec![
+            Entry::new("100", "Bärenbrüder", 2003),
+            Entry::new("101", "Masse", 2010),
+            Entry::new("102", "Maße", 2010),
+        ],
+    ));
+    let mut registry = ProviderRegistry::new();
+    registry.register_metadata(provider.clone());
+    let rig = rig_with(registry);
+    let movie = rig.lab.movie("Baerenbrueder", 2003);
+    let search = |lang, text| rig.service.scrape_search(movie, "scripted", lang, text);
+    assert!(search("en", "Baerenbrueder").await.unwrap().is_empty());
+    assert_eq!(Scripted::count(&provider.searches), 1);
+    let matches = search("de-DE", "Baerenbrueder (2003)").await.unwrap();
+    assert_eq!(matches.len(), 1);
+    let hit = &matches[0].candidate;
+    assert_eq!(hit.title, "Bärenbrüder");
+    assert_eq!(hit.breakdown.similarity, 1.0);
+    assert!(hit.evidence.iter().any(|e| e.text == "Bärenbrüder"));
+    assert_eq!(Scripted::count(&provider.searches), 3);
+    let literal = search("de", "Masse").await.unwrap();
+    assert_eq!(literal.len(), 1);
+    assert_eq!(literal[0].candidate.title, "Masse");
+    assert_eq!(Scripted::count(&provider.searches), 4);
+    assert_eq!(search("de", "tmdb:100").await.unwrap().len(), 1);
+    assert_eq!(Scripted::count(&provider.searches), 4);
+    assert_eq!(rig.lab.item(movie).core.title, "Baerenbrueder");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn german_spelling_batch_keeps_the_year_guard_and_review_evidence() {
+    let mut registry = ProviderRegistry::new();
+    registry.register_metadata(arc(Scripted::new(
+        "scripted",
+        vec![
+            Entry::new("100", "Bärenbrüder", 2003),
+            Entry::new("101", "Straße", 2005),
+        ],
+    )));
+    let rig = rig_with(registry);
+    rig.settings.set("metadata.language", json!("de")).unwrap();
+    let matched = rig.lab.movie("Baerenbrueder", 2003);
+    let uncertain = rig.lab.movie("Strasse", 1995);
+    rig.match_and_wait(&[matched, uncertain]).await;
+    assert_eq!(rig.lab.item(matched).core.ids.get("tmdb"), Some("100"));
+    let pending = rig.service.pending(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].item, uncertain);
+    let hit = &pending[0].candidates[0];
+    assert!(hit.confidence < 0.75);
+    assert!(hit.evidence.iter().any(|e| e.text == "Straße"));
+}

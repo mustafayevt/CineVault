@@ -5,10 +5,12 @@ import { Card } from "../../components/Card";
 import { SectionLabel } from "../../components/SectionLabel";
 import { t } from "../../i18n/catalog";
 import type { NfoPreview } from "../detail/detailBackend";
+import { runNfoAction, selectionScope } from "../nfo/nfoActions";
 import { copyText } from "../disclosure/copy";
 
 interface NfoPanelProps {
   id: string;
+  itemId: string;
   open: boolean;
   /** `undefined` while the NFO is being prepared. */
   nfo: NfoPreview | undefined;
@@ -22,7 +24,7 @@ interface NfoPanelProps {
  * row's link open it): the text a Rewrite NFO would write, in mono, with Copy and Hide. When the
  * file on disk says something else, the panel says so and offers Rewrite NFO.
  */
-export function NfoPanel({ id, open, nfo, error, onHide, onRewrite }: NfoPanelProps) {
+export function NfoPanel({ id, itemId, open, nfo, error, onHide, onRewrite }: NfoPanelProps) {
   return (
     <div id={id} className="cv-expand" data-open={open ? "true" : "false"}>
       <div>
@@ -49,9 +51,23 @@ export function NfoPanel({ id, open, nfo, error, onHide, onRewrite }: NfoPanelPr
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-(length:--fs-12) text-text-muted">
                 <span>{t("detail.nfo.format", { format: nfo.format })}</span>
-                {nfo.sync === "differs" ? (
+                {nfo.sync === "differs" || nfo.sync === "external_change" ? (
                   <>
-                    <span className="text-warn">{t("detail.nfo.sync.differs")}</span>
+                    <span className="text-warn">
+                      {t(
+                        nfo.sync === "external_change"
+                          ? "detail.nfo.sync.external_change"
+                          : "detail.nfo.sync.differs",
+                      )}
+                    </span>
+                    {nfo.sync === "external_change" && nfo.file_text != null ? (
+                      <Button
+                        size="sm"
+                        onClick={() => void runNfoAction("read", selectionScope([itemId]))}
+                      >
+                        {t("nfo.conflict.read")}
+                      </Button>
+                    ) : null}
                     <Button size="sm" onClick={onRewrite}>
                       {t("detail.nfo.rewrite")}
                     </Button>
@@ -69,6 +85,14 @@ export function NfoPanel({ id, open, nfo, error, onHide, onRewrite }: NfoPanelPr
                   {t("detail.nfo.copy")}
                 </Button>
               </div>
+              {nfo.sync === "external_change" && nfo.file_text != null ? (
+                <details>
+                  <summary className="cursor-pointer text-text-2">{t("nfo.conflict.file")}</summary>
+                  <pre className="cv-selectable type-code m-0 max-h-[280px] overflow-auto rounded-(--r-6) bg-surface-well p-3 whitespace-pre-wrap text-text-2">
+                    {nfo.file_text}
+                  </pre>
+                </details>
+              ) : null}
               {/* A scrollable region takes focus so the keyboard can scroll it. */}
               {/* eslint-disable jsx-a11y/no-noninteractive-tabindex */}
               <pre

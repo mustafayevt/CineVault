@@ -1,5 +1,8 @@
 /** English strings of the shell area. Merged with the other areas in `../../catalog.ts`. */
 export const shell = {
+  "shell.commands.title": "Command palette",
+  "shell.commands.search": "Find a page, view or action",
+  "shell.commands.empty": "No matching commands",
   // Title bar
   "chrome.back": "Back",
   "chrome.forward": "Forward",
@@ -21,6 +24,9 @@ export const shell = {
   "job.announce.failed": "{name}: failed.",
 
   // The new shell: page names shared by the sidebar, the placeholders and the title bar
+  "shell.organizer": "Organizer",
+  "shell.smartViews": "Smart views",
+  "shell.storage": "Storage",
   "shell.page.library": "Library",
   "shell.page.scrape": "Scrape",
   "shell.page.rename": "Rename",

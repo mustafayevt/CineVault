@@ -365,6 +365,84 @@ impl From<SaveReport> for EditSavedDto {
     }
 }
 
+#[derive(Debug, Deserialize, Type)]
+pub struct EpisodeEditDto {
+    pub id: String,
+    pub changes: Vec<EditFieldDto>,
+    pub protect: Vec<String>,
+    pub unprotect: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct EpisodeEditSavedDto {
+    pub saved: EditSavedDto,
+    pub added_locks: Vec<String>,
+    pub removed_locks: Vec<String>,
+}
+
+/// Saves the whole selection atomically and publishes one library change.
+pub async fn save_episode_edits(
+    library: &LibraryState,
+    nfo: &NfoState,
+    edit: &EditState,
+    settings: &SettingsState,
+    edits: Vec<EpisodeEditDto>,
+) -> Result<Vec<EpisodeEditSavedDto>, EditCommandError> {
+    let service = edit.service(library, nfo)?;
+    let settings = nfo_settings(settings);
+    let edits = edits
+        .into_iter()
+        .map(|entry| {
+            Ok(cv_app::edit::EpisodeEdit {
+                id: id_of(&entry.id)?,
+                changes: entry.changes.into_iter().map(Into::into).collect(),
+                protect: entry.protect,
+                unprotect: entry.unprotect,
+            })
+        })
+        .collect::<Result<Vec<_>, EditCommandError>>()?;
+    let hub = library.changes().cloned();
+    let names = library.organize_state().cloned();
+    blocking(move || {
+        let ids: Vec<_> = edits.iter().map(|entry| entry.id).collect();
+        let results = service.save_episodes(edits, &settings)?;
+        let changed: Vec<_> = ids
+            .into_iter()
+            .zip(&results)
+            .filter(|(_, report)| {
+                !report.saved.changed.is_empty()
+                    || !report.added_locks.is_empty()
+                    || !report.removed_locks.is_empty()
+            })
+            .map(|(id, _)| id)
+            .collect();
+        announce(hub.as_ref(), names.as_ref(), &changed);
+        Ok(results
+            .into_iter()
+            .map(|report| EpisodeEditSavedDto {
+                saved: report.saved.into(),
+                added_locks: report.added_locks,
+                removed_locks: report.removed_locks,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Saves one episode and its lock changes.
+pub async fn save_episode_edit(
+    library: &LibraryState,
+    nfo: &NfoState,
+    edit: &EditState,
+    settings: &SettingsState,
+    entry: EpisodeEditDto,
+) -> Result<EpisodeEditSavedDto, EditCommandError> {
+    save_episode_edits(library, nfo, edit, settings, vec![entry])
+        .await?
+        .pop()
+        .ok_or_else(|| EditError::NotFound.into())
+}
+
 /// What a change of the title choice did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct TitleChoiceDto {

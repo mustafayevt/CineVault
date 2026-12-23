@@ -1,3 +1,5 @@
+import { t } from "../../i18n/catalog";
+import { expandSize, invalidSize, sizeLabel } from "../rename/fileSizeToken";
 import { parseTemplate } from "../rename/template";
 import type { TemplateToken } from "../rename/template";
 
@@ -15,6 +17,7 @@ export const MOVIE_TOKENS: readonly NamingToken[] = [
   { label: "Title", engine: "title" },
   { label: "OriginalTitle", engine: "originalTitle" },
   { label: "Year", engine: "year" },
+  { label: "FileSize", engine: "filesize" },
   { label: "Resolution", engine: "videoFormat" },
   { label: "HDR", engine: "hdrformat" },
   { label: "VideoCodec", engine: "videoCodec" },
@@ -39,6 +42,7 @@ export const EPISODE_TOKENS: readonly NamingToken[] = [
   { label: "Episode", engine: "episodeNr" },
   { label: "Episode00", engine: "episodeNr2" },
   { label: "EpisodeTitle", engine: "title" },
+  { label: "FileSize", engine: "filesize" },
   { label: "Resolution", engine: "videoFormat" },
   { label: "HDR", engine: "hdrformat" },
   { label: "VideoCodec", engine: "videoCodec" },
@@ -49,6 +53,10 @@ export const EPISODE_TOKENS: readonly NamingToken[] = [
   { label: "ReleaseTags", engine: "releaseTags" },
   { label: "ReleaseGroup", engine: "releaseGroup" },
 ];
+
+function sizeRoot(tokens: readonly NamingToken[]): string {
+  return tokens.some((token) => token.engine === "showTitle") ? "episode" : "movie";
+}
 
 export function tokensOf(field: NamingField): readonly NamingToken[] {
   return field === "episode_file" ? EPISODE_TOKENS : MOVIE_TOKENS;
@@ -65,7 +73,10 @@ export function toDisplay(engine: string, tokens: readonly NamingToken[]): strin
   let out = model.literals[0] ?? "";
   model.tokens.forEach((token, index) => {
     const known = tokens.find((entry) => token.source === `\${${entry.engine}}`);
-    out += known === undefined ? optionalDisplay(token, tokens) : `{${known.label}}`;
+    out +=
+      known === undefined
+        ? (sizeLabel(token.source, sizeRoot(tokens)) ?? optionalDisplay(token, tokens))
+        : `{${known.label}}`;
     out += model.literals[index + 1] ?? "";
   });
   return out;
@@ -92,7 +103,7 @@ function optionalPattern(tokens: readonly NamingToken[]): RegExp {
 
 /** The engine's text for what the field shows. */
 export function toEngine(display: string, tokens: readonly NamingToken[]): string {
-  const optional = display.replace(
+  const optional = expandSize(display, sizeRoot(tokens)).replace(
     optionalPattern(tokens),
     (whole, dollar: string, prefix: string, label: string, suffix: string) => {
       const known = tokens.find((entry) => entry.label === label);
@@ -127,6 +138,7 @@ export function displayProblem(display: string, tokens: readonly NamingToken[]):
     const shown = /^\{[^\s{}]*/.exec(display.slice(unclosed))?.[0] ?? "{";
     return `The brace in "${shown}" is not closed. Add a } after the name.`;
   }
+  if (invalidSize(display)) return t("settingsPage.naming.invalidSize");
   for (const match of display.matchAll(/(\$?)\{([A-Za-z0-9]+)\}/g)) {
     if (match[1] === "" && !tokens.some((entry) => entry.label === match[2])) {
       return `{${match[2] ?? ""}} is not a token. Use the buttons under the field.`;

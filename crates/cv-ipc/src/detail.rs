@@ -1915,6 +1915,7 @@ mod tests {
                 search: String::new(),
                 filters: Vec::new(),
                 facets: vec![facet_of(badge)],
+                groups: Vec::new(),
                 rating_source: None,
             };
             let ids: Vec<String> = library

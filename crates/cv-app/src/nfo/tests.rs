@@ -580,9 +580,20 @@ fn an_nfo_cinevault_did_not_write_is_kept_in_the_trash_folder_when_replaced() {
     let other = folder.join("movie.nfo");
     fs::write(&other, hand.replace("My own", "Other")).unwrap();
     fs::remove_file(&nfo).unwrap();
-    lab.service
+    let blocked = lab
+        .service
         .rewrite(&only(id), &NfoSettings::default())
         .unwrap();
+    assert!(!nfo.exists(), "an external deletion is respected");
+    assert!(
+        other.exists(),
+        "cleanup waits for the user to approve replacement"
+    );
+    let approved = lab
+        .service
+        .rewrite_reviewed(id, conflict_revision(&blocked), &NfoSettings::default())
+        .unwrap();
+    assert_eq!(approved.totals.files_written, 1);
     assert!(!other.exists(), "the stale movie.nfo is cleaned up");
     let kept = files_below(&trash);
     assert_eq!(kept.len(), 2, "{kept:?}");
@@ -929,7 +940,7 @@ fn read_nfo_updates_shows_seasons_and_episodes() {
 
     let multi_path = show.folder.join("Season 1/Severance - S01E01-E02.nfo");
     let edited = read(&multi_path).replace("Half Loop", "Half Loop (edited)");
-    fs::write(&multi_path, edited).unwrap();
+    fs::write(&multi_path, &edited).unwrap();
     let tvshow = show.folder.join("tvshow.nfo");
     fs::write(
         &tvshow,
@@ -953,6 +964,14 @@ fn read_nfo_updates_shows_seasons_and_episodes() {
     assert_eq!(summary.restored, 2);
     assert_eq!(lab.item(show.id).core.title, "Severance");
     assert_eq!(lab.item(show.episodes[1]).core.title, "Half Loop");
+
+    // Undoing the second episode protects the shared file even on a rewrite of the first.
+    let report = lab
+        .service
+        .rewrite(&only(show.episodes[0]), &NfoSettings::default())
+        .unwrap();
+    conflict_revision(&report);
+    assert_eq!(read(&multi_path), edited);
 }
 
 #[test]
@@ -1420,5 +1439,199 @@ fn an_episode_preview_holds_every_episode_of_its_video_file() {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[test]
+fn a_shared_episode_document_changed_outside_the_app_blocks_both_writers() {
+    let lab = Lab::new();
+    let show = tv(&lab);
+    let settings = NfoSettings::default();
+    let path = show.folder.join("Season 1/Severance - S01E01-E02.nfo");
+    lab.service.rewrite(&only(show.id), &settings).unwrap();
+    let original = read(&path);
+    let changed = original.replace("Half Loop", "Half Moon");
+    assert_ne!(changed, original);
+    assert_eq!(changed.len(), original.len());
+    fs::write(&path, &changed).unwrap();
+    for &episode in &show.episodes[..2] {
+        let report = lab.service.rewrite(&only(episode), &settings).unwrap();
+        assert_eq!(report.totals.failed, 1);
+        assert_eq!(report.totals.files_written, 0);
+        assert_eq!(read(&path), changed);
+    }
+    lab.service
+        .read(&only(show.episodes[0]), &settings)
+        .unwrap();
+    assert_eq!(lab.item(show.episodes[1]).core.title, "Half Moon");
+    assert_eq!(
+        lab.service
+            .rewrite(&only(show.episodes[1]), &settings)
+            .unwrap()
+            .totals
+            .failed,
+        0
+    );
+    fs::remove_file(&path).unwrap();
+    assert_eq!(
+        lab.service
+            .rewrite(&only(show.episodes[0]), &settings)
+            .unwrap()
+            .totals
+            .failed,
+        1
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_changed_stale_name_stops_cleanup_before_any_other_name_is_written() {
+    let lab = Lab::new();
+    let (id, dir) = lab.movie("Heat", 1995);
+    let names = settings(&[("metadata.nfo-movie-names", json!("both"))]);
+    lab.service.rewrite(&only(id), &names).unwrap();
+    let primary = dir.join("Heat (1995).nfo");
+    let stale = dir.join("movie.nfo");
+    let before = read(&primary);
+    let edit = read(&stale).replace("Heat", "Edited");
+    fs::write(&stale, &edit).unwrap();
+    let mut item = lab.item(id);
+    item.core.title = "Library".to_owned();
+    lab.save(item);
+    let service = NfoService::new(Arc::clone(&lab.db), lab.root.path().join("undo"));
+    let report = service.rewrite(&only(id), &NfoSettings::default()).unwrap();
+    assert_eq!(report.totals.failed, 1);
+    assert_eq!(read(&primary), before);
+    assert_eq!(read(&stale), edit);
+    service.read(&only(id), &NfoSettings::default()).unwrap();
+    assert_eq!(lab.item(id).core.title, "Edited");
+}
+
+fn conflict_revision(report: &super::ActionReport) -> String {
+    match &report.units[0].files[0].outcome {
+        FileOutcome::Conflict { revision } => revision.clone(),
+        other => panic!("expected an external change, got {other:?}"),
+    }
+}
+
+#[test]
+fn only_the_reviewed_bytes_can_be_replaced_and_undo_protects_them_again() {
+    let lab = Lab::new();
+    let (id, dir) = lab.movie("Heat", 1995);
+    let path = dir.join("Heat (1995).nfo");
+    let settings = NfoSettings::default();
+    lab.service.rewrite(&only(id), &settings).unwrap();
+    let original = read(&path);
+    fs::write(&path, original.replace("Heat", "Moon")).unwrap();
+    let preview = lab.service.preview_movie(id, &settings).unwrap().unwrap();
+    assert_eq!(preview.sync, super::NfoSync::ExternalChange);
+    let review = conflict_revision(&lab.service.rewrite(&only(id), &settings).unwrap());
+    let latest = original.replace("Heat", "Dune");
+    fs::write(&path, &latest).unwrap();
+    let refused = lab.service.rewrite_reviewed(id, review, &settings).unwrap();
+    assert_eq!(read(&path), latest);
+    let revised = conflict_revision(&refused);
+    let confirmed = lab
+        .service
+        .rewrite_reviewed(id, revised, &settings)
+        .unwrap();
+    assert_eq!(confirmed.totals.files_written, 1);
+    assert!(read(&path).contains("<title>Heat</title>"));
+    assert_eq!(
+        lab.service
+            .undo(&confirmed.token.unwrap())
+            .unwrap()
+            .restored,
+        1
+    );
+    assert_eq!(read(&path), latest);
+    assert_eq!(
+        lab.service
+            .rewrite(&only(id), &settings)
+            .unwrap()
+            .totals
+            .failed,
+        1
+    );
+    assert_eq!(read(&path), latest);
+}
+
+#[test]
+fn a_local_import_establishes_the_first_observation_even_without_a_write() {
+    let lab = Lab::new();
+    let (id, dir) = lab.movie("Heat", 1995);
+    let file = dir.join("Heat (1995).nfo");
+    let settings = NfoSettings::default();
+    fs::write(&file, "<movie><title>Imported</title></movie>").unwrap();
+    lab.service.import_local(&[id], &settings).unwrap();
+    assert_eq!(lab.item(id).core.title, "Imported");
+    let edit = "<movie><title>External</title></movie>";
+    fs::write(&file, edit).unwrap();
+    assert_eq!(
+        lab.service
+            .rewrite(&only(id), &settings)
+            .unwrap()
+            .totals
+            .failed,
+        1
+    );
+    assert_eq!(read(&file), edit);
+}
+
+#[test]
+fn partial_read_undo_protects_the_restored_movie_and_keeps_the_skipped_import() {
+    let lab = Lab::new();
+    let (heat, heat_dir) = lab.movie("Heat", 1995);
+    let (ronin, ronin_dir) = lab.movie("Ronin", 1998);
+    let settings = NfoSettings::default();
+    let scope = NfoScope::Items(vec![heat, ronin]);
+    lab.service.rewrite(&scope, &settings).unwrap();
+
+    let path = heat_dir.join("Heat (1995).nfo");
+    let external = "<movie><title>Edited Heat</title></movie>";
+    fs::write(&path, external).unwrap();
+    fs::write(
+        ronin_dir.join("Ronin (1998).nfo"),
+        "<movie><title>Edited Ronin</title></movie>",
+    )
+    .unwrap();
+    let report = lab.service.read(&scope, &settings).unwrap();
+    assert_eq!(lab.item(heat).core.title, "Edited Heat");
+    let mut edited = lab.item(ronin);
+    edited.core.note = "keep this note".into();
+    lab.save(edited);
+
+    let summary = lab.service.undo(&report.token.unwrap()).unwrap();
+    assert_eq!(summary.restored, 1);
+    assert_eq!(summary.skipped.len(), 1);
+    assert_eq!(lab.item(heat).core.title, "Heat");
+    assert_eq!(lab.item(ronin).core.title, "Edited Ronin");
+    assert_eq!(lab.item(ronin).core.note, "keep this note");
+
+    conflict_revision(&lab.service.rewrite(&only(heat), &settings).unwrap());
+    assert_eq!(read(&path), external);
+    let accepted = lab.service.rewrite(&only(ronin), &settings).unwrap();
+    assert_eq!(accepted.totals.files_written, 1);
+}
+
+#[test]
+fn an_observed_nfo_stays_protected_after_moving_its_folder_and_back() {
+    use cv_db::repo::rename_journal::repoint_folder;
+
+    let lab = Lab::new();
+    let (id, dir) = lab.movie("Heat", 1995);
+    let settings = NfoSettings::default();
+    lab.service.rewrite(&only(id), &settings).unwrap();
+    let external = "<movie><title>Edited Heat</title></movie>";
+    fs::write(dir.join("Heat (1995).nfo"), external).unwrap();
+    let renamed = dir.with_file_name("Renamed");
+    for (from, to) in [(&dir, &renamed), (&renamed, &dir)] {
+        fs::rename(from, to).unwrap();
+        let (from, target) = (from.clone(), to.clone());
+        lab.db
+            .write(move |tx| repoint_folder(tx, &from.to_string_lossy(), &target.to_string_lossy()))
+            .unwrap();
+        conflict_revision(&lab.service.rewrite(&only(id), &settings).unwrap());
+        assert_eq!(read(&to.join("Heat (1995).nfo")), external);
     }
 }

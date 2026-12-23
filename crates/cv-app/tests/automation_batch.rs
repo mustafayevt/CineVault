@@ -624,11 +624,13 @@ async fn media_info_and_nfo_steps_report_per_title_results() {
         }))
         .await,
     );
-    // The scrape itself wrote the NFO (the follow-up of any scrape, by the NFO settings). Take it
-    // away so the NFO step has a file to write.
+    // Request a second filename so there is a new target alongside the observed one.
     let written = nfo_files(&rig.root("movies"));
     assert_eq!(written.len(), 1, "{written:?}");
-    std::fs::remove_file(&written[0]).unwrap();
+    rig.services
+        .settings()
+        .set("metadata.nfo-movie-names", "both".into())
+        .unwrap();
     let report = rig
         .run(request(|s| {
             s.media_info = true;
@@ -643,6 +645,16 @@ async fn media_info_and_nfo_steps_report_per_title_results() {
     // Run again: nothing to write, nothing touched.
     let again = rig.run(request(|s| s.nfo = true)).await;
     assert_eq!(step(&again, Step::Nfo).counts["unchanged"], 1);
+    assert_eq!(nfo_files(&rig.root("movies")).len(), 2);
+
+    // Deleting a previously observed file externally must block an unattended rewrite.
+    std::fs::remove_file(&written[0]).unwrap();
+    let blocked = rig.run(request(|s| s.nfo = true)).await;
+    let conflict = step(&blocked, Step::Nfo);
+    assert_eq!(conflict.counts["failed"], 1);
+    assert_eq!(conflict.counts["files_written"], 0);
+    assert_eq!(conflict.items[0].status, "failed");
+    assert!(!written[0].exists());
 }
 
 fn nfo_files(dir: &Path) -> Vec<PathBuf> {

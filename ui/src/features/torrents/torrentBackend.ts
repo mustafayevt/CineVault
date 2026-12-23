@@ -1,3 +1,4 @@
+import { t } from "../../i18n/catalog";
 import { Channel } from "@tauri-apps/api/core";
 
 import { commands } from "../../bindings";
@@ -141,6 +142,8 @@ export interface TorrentBackend {
   cancelLatest: (searchId: string) => void;
   /** Looks one feed title up on TMDB (once; the backend keeps the answer). */
   feedLookup: (request: FeedLookupRequest) => Promise<FeedLookup>;
+  /** A browser can request a handoff but cannot confirm that a client accepted it. */
+  browserHandoff?: boolean;
   /** Hands a magnet link to the system's torrent app. */
   openMagnet: (magnet: string) => Promise<void>;
   /** Downloads a `.torrent` file and opens it. */
@@ -291,18 +294,47 @@ const tauriTorrentBackend: TorrentBackend = {
   wishlistNewCount: async () => unwrap(await commands.torrentWishlistNewCount()),
 };
 
-/** The browser server: the client's own browser opens magnets, pages and .torrent files. */
+/** Only open user-selected links of the expected type. Reject credentials and ambiguous magnets. */
+export function openBrowserLink(value: string, kind: "magnet" | "web") {
+  let valid: boolean;
+  try {
+    const url = new URL(value);
+    if (kind === "magnet") {
+      const entries = Array.from(url.searchParams);
+      const targets = entries
+        .filter(([k, v]) => k.toLowerCase() === "xt" && /^urn:btih:/i.test(v))
+        .map(([, v]) => v);
+      valid =
+        /^magnet:\?/i.test(value) &&
+        !url.hash &&
+        new TextEncoder().encode(value).length <= 8192 &&
+        entries.every(([key]) => /^(?:xt|dn|tr(?:\.\d+)?|xl|ws)$/i.test(key)) &&
+        targets.length === 1 &&
+        /^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(targets[0] ?? "");
+    } else {
+      valid =
+        /^https?:\/\/[^/]/i.test(value) &&
+        !value.includes("\\") &&
+        !url.username &&
+        !url.password &&
+        !!url.hostname;
+    }
+  } catch {
+    valid = false;
+  }
+  if (!valid || /[\s\p{Cc}]/u.test(value)) {
+    throw new TorrentRequestError("invalid_magnet", t("torrents.toast.invalidMagnet"));
+  }
+  window.open(value, "_blank", "noopener,noreferrer");
+}
+
+/** A browser asks the user's system to open links. It cannot acknowledge receipt. */
 const browserTorrentBackend: TorrentBackend = {
   ...tauriTorrentBackend,
-  openMagnet: async (magnet) => {
-    window.open(magnet, "_blank", "noopener");
-  },
-  openTorrentFile: async (url) => {
-    window.open(url, "_blank", "noopener");
-  },
-  openPage: async (url) => {
-    window.open(url, "_blank", "noopener");
-  },
+  browserHandoff: true,
+  openMagnet: async (magnet) => openBrowserLink(magnet, "magnet"),
+  openTorrentFile: async (url) => openBrowserLink(url, "web"),
+  openPage: async (url) => openBrowserLink(url, "web"),
   openIndexerManager: async () => {
     throw new Error("The indexer manager runs on the server; open its address there.");
   },

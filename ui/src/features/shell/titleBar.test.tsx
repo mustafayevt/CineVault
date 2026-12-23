@@ -5,7 +5,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -33,7 +33,7 @@ function renderBar(platform: Platform, path: string, api: WindowApi | null = fak
       </>
     ),
   });
-  const routes = ["/library", "/history"].map((to) =>
+  const routes = ["/library", "/history", "/scrape", "/rename"].map((to) =>
     createRoute({ getParentRoute: () => rootRoute, path: to, component: () => null }),
   );
   const router = createRouter({
@@ -45,16 +45,18 @@ function renderBar(platform: Platform, path: string, api: WindowApi | null = fak
 }
 
 describe("the title bar", () => {
-  it("is a 38px drag region with the search centred and 440px wide", async () => {
+  it("centres search between the history controls, current workspace and window controls", async () => {
     renderBar("windows", "/library");
     const bar = await screen.findByTestId("title-row");
     expect(bar).toHaveAttribute("data-tauri-drag-region");
-    expect(bar.className).toContain("h-[38px]");
+    expect(bar.className).toContain("h-[61px]");
+    expect(screen.getByText("Library")).toHaveAttribute("data-tauri-drag-region");
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
     expect(bar.className).toContain("bg-transparent");
     const search = screen.getByRole("combobox", { name: "Search library" });
     expect(search).toHaveAttribute("placeholder", "Search movies, shows, people");
-    const wrapper = search.closest("form")?.firstElementChild;
-    expect(wrapper?.className).toContain("w-[440px]");
+    expect(bar).toContainElement(search);
     // Both sides are equal flex columns, so the field sits in the middle of the bar.
     const sides = Array.from(bar.children).filter((child) => child.tagName === "DIV");
     expect(sides).toHaveLength(2);
@@ -75,11 +77,11 @@ describe("the title bar", () => {
     expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
   });
 
-  it("puts the Windows caption buttons flush at the top right and wires them", async () => {
+  it("keeps the Windows caption buttons together on the right and wires them", async () => {
     const api = fakeWindow();
     renderBar("windows", "/library", api);
     const group = await screen.findByRole("group", { name: "Window controls" });
-    expect(group.className).toContain("h-8");
+    expect(group).toHaveClass("self-stretch");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Minimize" }));
     await user.click(screen.getByRole("button", { name: "Maximize" }));
@@ -140,7 +142,13 @@ describe("the title bar", () => {
     const router = renderBar("windows", "/library?q=heat");
     const field = await screen.findByRole("combobox");
     expect(field).toHaveValue("heat");
-    await userEvent.setup().type(field, "{Escape}");
+    const user = userEvent.setup();
+    await user.click(field);
+    // A populated suggestion list consumes its own Escape before the query clears.
+    await waitFor(() => expect(field).toHaveAttribute("aria-expanded", "true"));
+    await user.keyboard("{Escape}");
+    expect(field).toHaveValue("heat");
+    await user.keyboard("{Escape}");
     expect(field).toHaveValue("");
     await waitFor(() => expect(router.state.location.search).toEqual({}));
   });
@@ -161,5 +169,45 @@ describe("the title bar", () => {
     expect(field.selectionStart).toBe(0);
     expect(field.selectionEnd).toBe(4);
     remove();
+  });
+});
+
+describe("back and forward", () => {
+  it("goes back and forward from the title bar, Alt+arrows and the mouse side buttons", async () => {
+    const user = userEvent.setup();
+    const router = renderBar("windows", "/library");
+    await act(() => router.navigate({ to: "/scrape" }));
+    await act(() => router.navigate({ to: "/rename" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/scrape"));
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/library"));
+    fireEvent.mouseUp(window, { button: 4 });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/scrape"));
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/rename"));
+    fireEvent.mouseUp(window, { button: 3 });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/scrape"));
+  });
+
+  it("stops the webview's own handling, so a press never moves twice", async () => {
+    renderBar("windows", "/library");
+    await screen.findByTestId("title-row");
+    const key = new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, cancelable: true });
+    window.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(true);
+    const side = new MouseEvent("mousedown", { button: 3, cancelable: true });
+    window.dispatchEvent(side);
+    expect(side.defaultPrevented).toBe(true);
+  });
+
+  it("leaves Alt+arrows to a text field", async () => {
+    const router = renderBar("windows", "/library");
+    await act(() => router.navigate({ to: "/scrape" }));
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "ArrowLeft", altKey: true });
+    expect(router.state.location.pathname).toBe("/scrape");
+    field.remove();
   });
 });

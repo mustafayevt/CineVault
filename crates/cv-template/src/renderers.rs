@@ -123,7 +123,7 @@ fn amount(input: &Value) -> Option<f64> {
     input.as_f64().filter(|v| v.is_finite())
 }
 
-fn two_decimals(value: f64, unit: &str, decimals: usize) -> Value {
+fn with_unit(value: f64, unit: &str, decimals: usize) -> Value {
     let (int_part, frac) = fixed(value.abs(), decimals, Rounding::HalfUp);
     let sign = if value < 0.0 { "-" } else { "" };
     if frac.is_empty() {
@@ -139,8 +139,8 @@ fn bitrate(input: &Value, params: Option<&str>, _: &RenderContext) -> Output {
         return Ok(Value::text(""));
     };
     match params.map(str::trim).filter(|p| !p.is_empty()) {
-        None | Some("Mbps") => Ok(two_decimals(value / 1000.0, "Mbps", 1)),
-        Some(unit @ ("k" | "kbps")) => Ok(two_decimals(value, unit, 1)),
+        None | Some("Mbps") => Ok(with_unit(value / 1000.0, "Mbps", 1)),
+        Some(unit @ ("k" | "kbps")) => Ok(with_unit(value, unit, 1)),
         Some(other) => Err(format!("unknown unit `{other}`, use k, kbps or Mbps")),
     }
 }
@@ -154,6 +154,24 @@ fn filesize(input: &Value, params: Option<&str>, _: &RenderContext) -> Output {
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .unwrap_or("GB");
+    let (unit, precision) = match unit.split_once(',') {
+        Some((name, digits)) => {
+            let precision = match digits.trim() {
+                "0" => 0,
+                "1" => 1,
+                "2" => 2,
+                "3" => 3,
+                _ => return Err("file size precision must be 0, 1, 2 or 3".to_owned()),
+            };
+            (name.trim(), precision)
+        }
+        None => (unit, 2),
+    };
+    let unit = match unit {
+        "auto" if value.abs() >= 1e9 => "GB",
+        "auto" => "MB",
+        other => other,
+    };
     let size = match unit {
         // Kilobytes are whole numbers (integer division).
         "KB" => (value / 1e3).floor(),
@@ -164,11 +182,11 @@ fn filesize(input: &Value, params: Option<&str>, _: &RenderContext) -> Output {
         "GiB" => value / 1_073_741_824.0,
         other => {
             return Err(format!(
-                "unknown unit `{other}`, use KB, KiB, MB, MiB, GB or GiB"
+                "unknown unit `{other}`, use auto, KB, KiB, MB, MiB, GB or GiB"
             ));
         }
     };
-    Ok(two_decimals(size, unit, 2))
+    Ok(with_unit(size, unit, precision))
 }
 
 /// Up to three decimals, none for whole numbers; `round` rounds to a whole number.
@@ -329,6 +347,28 @@ mod tests {
         assert_eq!(run("${t;number(%.1f)}", Value::Null), "");
         assert_eq!(run("${t;number(%d)}", "abc".into()), "abc");
         assert_eq!(run("${t;number}", 7_i64.into()), "7");
+    }
+
+    #[test]
+    fn file_size_precision_is_bounded_and_automatic_units_are_decimal() {
+        assert_eq!(
+            run("${t;filesize(auto,1)}", 999_500_000_i64.into()),
+            "999.5 MB"
+        );
+        assert_eq!(
+            run("${t;filesize(auto,0)}", 1_000_000_000_i64.into()),
+            "1 GB"
+        );
+        assert_eq!(
+            run("${t;filesize(GiB,3)}", 1_610_612_736_i64.into()),
+            "1.500 GiB"
+        );
+        let model = Value::map([("t", Value::Int(1))]);
+        assert!(
+            Engine::standard()
+                .render_str("${t;filesize(GB,4)}", &model)
+                .is_err()
+        );
     }
 
     #[test]

@@ -3,15 +3,17 @@ import type { ReactNode } from "react";
 
 import { IconButton } from "../../components/IconButton";
 import { t } from "../../i18n/catalog";
+import { cx } from "../../lib/cx";
 
 interface TitleLineProps {
   /** "Dune: Part Two (2024)". */
   name: string;
+  scope?: string;
   kind: "movie" | "show";
   /** Takes the title away: the results go and the field is ready for another. */
   onChange: () => void;
-  /** Shown at the end of the line ("Add to Wishlist"). */
-  extra?: ReactNode;
+  /** In the owned-copy card the picked title doubles as the library link. */
+  linkedTitle?: ReactNode;
 }
 
 /**
@@ -19,18 +21,33 @@ interface TitleLineProps {
  * from the suggestions, as a chip with an × to change it (spec `torrent-search` "Matched title
  * line"). The line is left out while no title is picked.
  */
-export function TitleLine({ name, kind, onChange, extra }: TitleLineProps) {
-  // No title yet: no line at all, so the field and the chips sit 10px apart.
+export function TitleLine({ name, kind, onChange, linkedTitle, scope }: TitleLineProps) {
   if (name === "") return null;
   return (
-    <div className="flex h-7 items-center gap-2 text-(length:--fs-12) text-text-muted">
-      <span>{t("torrentsPage.match.for")}</span>
+    <div className="flex min-h-(--h-btn) min-w-0 items-center gap-2 text-(length:--fs-12) text-text-muted">
+      <span className={linkedTitle ? "sr-only" : "@max-[640px]/pane:sr-only"}>
+        {t("torrentsPage.match.for")}
+      </span>
       <span
         data-testid="picked-title"
-        className="inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-(--r-pill) border border-solid border-line-edge bg-surface-card pl-2.5 text-text"
+        className={cx(
+          "inline-flex min-h-(--h-btn-sm) max-w-full min-w-0 items-center gap-2 rounded-(--r-6) text-text",
+          !linkedTitle && "bg-surface-card pl-2",
+        )}
       >
-        <span className="truncate font-(weight:--fw-600)">{name}</span>
-        <span className="shrink-0 text-text-muted">
+        <span
+          title={name}
+          className={cx(
+            "min-w-0 truncate font-(weight:--fw-600)",
+            linkedTitle
+              ? "text-(length:--fs-20) @max-[640px]/pane:text-(length:--fs-16)"
+              : "text-(length:--fs-14)",
+          )}
+        >
+          {linkedTitle ?? name}
+        </span>
+        {scope && <span className="shrink-0 font-mono text-text-2">{scope}</span>}
+        <span className="shrink-0 text-text-muted @max-[480px]/pane:sr-only">
           · {t(kind === "show" ? "torrents.title.show" : "torrents.title.movie")}
         </span>
         <IconButton
@@ -40,9 +57,6 @@ export function TitleLine({ name, kind, onChange, extra }: TitleLineProps) {
           onClick={onChange}
         />
       </span>
-      {extra === undefined ? null : (
-        <span className="ml-auto flex shrink-0 items-center">{extra}</span>
-      )}
     </div>
   );
 }

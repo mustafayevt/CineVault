@@ -5,7 +5,8 @@ import { t } from "../../i18n/catalog";
 import { notify } from "../notifications/notificationStore";
 import { showToast } from "../toasts/toastStore";
 import { EditRequestError, currentEditBackend } from "./editBackend";
-import type { EditField, EditTarget, EditValue, ItemEdit } from "./editBackend";
+import type { EditField, EditSaved, EditTarget, EditValue, ItemEdit } from "./editBackend";
+import { episodeChanged, episodeEdit, undoEpisodeEdit } from "./episodeEdit";
 import { indexFields, isBlank, meaningful, problemOf, problemsOf, sameValue } from "./editModel";
 import { useLeaveGuard } from "./useLeaveGuard";
 import type { LeaveGuard } from "./useLeaveGuard";
@@ -13,7 +14,7 @@ import type { LeaveGuard } from "./useLeaveGuard";
 export type { LeaveGuard } from "./useLeaveGuard";
 
 /** Queries that show an item: they are read again after a save. */
-const ITEM_QUERIES: ReadonlySet<unknown> = new Set([
+export const ITEM_QUERIES: ReadonlySet<unknown> = new Set([
   "movie-detail",
   "movie-nfo",
   "tv-show",
@@ -21,6 +22,15 @@ const ITEM_QUERIES: ReadonlySet<unknown> = new Set([
   "tv-nfo",
   "library",
 ]);
+
+export function reportNfoProblem(saved: EditSaved, label: string) {
+  if (saved.nfo_problem === null) return;
+  notify({
+    severity: "warning",
+    title: t("edit.nfo.failed", { title: label }),
+    detail: saved.nfo_problem,
+  });
+}
 
 /** One edit session of one item: the draft, its problems, the locks and the save. */
 export interface EditSession {
@@ -56,7 +66,9 @@ export interface EditSession {
   base: ReadonlyMap<string, EditField>;
   /** The value now on screen: the draft, otherwise the saved one. */
   get: (key: string) => EditValue | undefined;
-  set: (key: string, next: EditValue) => void;
+  set: (key: string, next: EditValue, source?: "provider") => void;
+  /** Fields explicitly restored from a provider, pending Save. */
+  restoring: ReadonlySet<string>;
   /** Whether the field differs from what is saved. */
   isDirty: (key: string) => boolean;
   dirtyKeys: readonly string[];
@@ -94,6 +106,7 @@ export function useItemEdit(
   const [watchers, setWatchers] = useState(0);
   const editing = pageEditing || sections.length > 0;
   const [draft, setDraft] = useState<Readonly<Record<string, EditValue>>>({});
+  const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
 
@@ -112,13 +125,15 @@ export function useItemEdit(
   const dirtyKeys = useMemo(
     () =>
       Object.keys(draft).filter((key) => {
+        const lock = base.get(key)?.lock;
+        if (restoring.has(key) && lock && query.data?.locked_fields.includes(lock)) return true;
         const saved = base.get(key)?.value;
         const typed = draft[key];
         const next = typed === undefined ? undefined : meaningful(typed);
         // A field that was never stored reads as empty, so typing and clearing it is no change.
         return saved === undefined ? !isBlank(next) : !sameValue(next, saved);
       }),
-    [draft, base],
+    [draft, base, restoring, query.data],
   );
   const dirty = dirtyKeys.length > 0;
 
@@ -128,7 +143,14 @@ export function useItemEdit(
   );
 
   // A value that cannot be saved says so under its field as soon as it is typed.
-  const set = useCallback((key: string, next: EditValue) => {
+  const set = useCallback((key: string, next: EditValue, source?: "provider") => {
+    setRestoring((current) => {
+      if (source === "provider") return new Set(current).add(key);
+      if (!current.has(key)) return current;
+      const remaining = new Set(current);
+      remaining.delete(key);
+      return remaining;
+    });
     setDraft((current) => ({ ...current, [key]: next }));
     const problem = problemOf(key, next);
     setErrors((current) => {
@@ -169,6 +191,7 @@ export function useItemEdit(
 
   const discard = useCallback(() => {
     setDraft({});
+    setRestoring(new Set());
     setErrors({});
     setPageEditing(false);
     setSections([]);
@@ -216,28 +239,30 @@ export function useItemEdit(
     }
     setSaving(true);
     try {
-      const saved = await backend.save(target, changes);
-      setDraft({});
-      setErrors({});
-      setPageEditing(false);
-      setSections([]);
+      const episode =
+        target.kind === "episode"
+          ? await backend.saveEpisode(episodeEdit(target.id, changes, restoring))
+          : null;
+      const saved = episode?.saved ?? (await backend.save(target, changes));
+      discard();
       await refresh();
-      if (saved.changed.length > 0) {
+      if (episode ? episodeChanged(episode) : saved.changed.length > 0) {
         showToast({
-          message: t("edit.toast.saved", { title: label, count: saved.changed.length }),
+          message:
+            saved.changed.length > 0
+              ? t("edit.toast.saved", { title: label, count: saved.changed.length })
+              : t("show.episode.protectionSaved", { title: label }),
           undo: async () => {
-            await backend.save(target, saved.previous);
+            const restored = episode
+              ? (await backend.saveEpisode(undoEpisodeEdit(target.id, episode))).saved
+              : await backend.save(target, saved.previous);
+            reportNfoProblem(restored, label);
             await refresh();
+            await queryClient.invalidateQueries({ queryKey, exact: true });
           },
         });
       }
-      if (saved.nfo_problem !== null) {
-        notify({
-          severity: "warning",
-          title: t("edit.nfo.failed", { title: label }),
-          detail: saved.nfo_problem,
-        });
-      }
+      reportNfoProblem(saved, label);
       return true;
     } catch (error) {
       if (error instanceof EditRequestError && error.code === "invalid" && error.field !== null) {
@@ -253,7 +278,20 @@ export function useItemEdit(
     } finally {
       setSaving(false);
     }
-  }, [saving, dirtyKeys, draft, base, backend, target, label, refresh, discard]);
+  }, [
+    saving,
+    dirtyKeys,
+    draft,
+    base,
+    backend,
+    target,
+    label,
+    refresh,
+    discard,
+    restoring,
+    queryClient,
+    queryKey,
+  ]);
 
   const setLocks = useCallback(
     (update: (data: ItemEdit) => ItemEdit) => {
@@ -322,6 +360,7 @@ export function useItemEdit(
     base,
     get,
     set,
+    restoring,
     isDirty,
     dirtyKeys,
     dirty,

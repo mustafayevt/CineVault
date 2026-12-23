@@ -17,7 +17,7 @@ interface SettingsSectionProps {
  */
 export function SettingsSection({ id, title, hint, children }: SettingsSectionProps) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} data-settings-section={id}>
+    <section id={id} aria-labelledby={`${id}-title`} tabIndex={-1} data-settings-section={id}>
       <h2
         id={`${id}-title`}
         title={hint}

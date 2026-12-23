@@ -1,3 +1,4 @@
+import { sizeLabel } from "./fileSizeToken";
 import { hasMessage, t } from "../../i18n/catalog";
 import { parseTemplate } from "./template";
 import type { TemplateToken } from "./template";
@@ -49,12 +50,15 @@ export function displayTemplate(text: string): string {
   let out = model.literals[0] ?? "";
   model.tokens.forEach((token, index) => {
     const shown =
-      token.kind === "advanced"
+      sizeLabel(token.source) ??
+      (token.kind === "advanced"
         ? token.source
         : token.kind === "optional"
           ? // Exact text around the name, so the Naming field reads and edits the same form.
             `{${token.prefix}${tokenLabel(token.name)}?${token.suffix}}`
-          : `{${tokenLabel(token.name)}}`;
+          : token.name === "filesize"
+            ? "{FileSize}"
+            : `{${tokenLabel(token.name)}}`);
     out += shown + (model.literals[index + 1] ?? "");
   });
   return out;

@@ -60,6 +60,8 @@ export interface LibraryBackend {
   window: (query: LibraryQuery, offset: number, limit: number) => Promise<LibraryWindow>;
   /** Like `window`, with every column of the list and table views. */
   rows: (query: LibraryQuery, offset: number, limit: number) => Promise<LibraryRowsWindow>;
+  /** IDs and counted bytes in the same order as rows, from one snapshot. */
+  selectionIndex?: (query: LibraryQuery) => Promise<[string, number][]>;
   counts: () => Promise<LibraryCounts>;
   /**
    * The size of the movie or the TV library under the one size rule (each file once, online
@@ -137,6 +139,8 @@ export const tauriLibraryBackend: LibraryBackend = {
     unwrap(await commands.listLibraryWindow(withPreferredRating(query), offset, limit)),
   rows: async (query, offset, limit) =>
     unwrap(await commands.listLibraryRows(withPreferredRating(query), offset, limit)),
+  selectionIndex: async (query) =>
+    unwrap(await commands.listLibraryIndex(withPreferredRating(query))),
   counts: async () => unwrap(await commands.libraryCounts()),
   sizeTotal: async (kind) => unwrap(await commands.librarySizeTotal(kind)),
   sourceGroups: async (query) =>

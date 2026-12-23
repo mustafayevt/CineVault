@@ -1,4 +1,17 @@
-import { ChevronDown, Check, TriangleAlert, Undo2 } from "lucide-react";
+import {
+  AudioLines,
+  Captions,
+  ChevronDown,
+  Check,
+  Copy,
+  FileText,
+  FileVideo,
+  History,
+  Monitor,
+  MonitorPlay,
+  TriangleAlert,
+  Undo2,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "../../components/Button";
@@ -20,6 +33,16 @@ import type { RenamedFrom } from "./renamedFrom";
 const AUDIO_LINES = 3;
 const SUBTITLE_LINES = 4;
 
+const rowIcons = {
+  video: Monitor,
+  audio: AudioLines,
+  subtitles: Captions,
+  file: FileVideo,
+  nfo: FileText,
+  renamed: History,
+  copies: Copy,
+};
+
 function SpecRow({
   label,
   count,
@@ -28,15 +51,20 @@ function SpecRow({
 }: {
   label: string;
   count?: number;
-  spec?: string;
+  spec: keyof typeof rowIcons;
   children: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[86px_minmax(0,1fr)] gap-3 border-t border-solid border-line-row px-4 py-3 @max-[640px]/pane:grid-cols-1 @max-[640px]/pane:gap-1">
-      {/* A phone-wide pane puts the label above its value, so the value gets the card's width. */}
-      <span className="pt-px text-text-muted">
-        {label}
-        {count === undefined ? null : <span className="ml-1">{count}</span>}
+    <div className="grid grid-cols-[minmax(46px,max-content)_minmax(0,1fr)] gap-2 border-t border-solid border-line-row px-4 py-3 [@media(max-height:860px)]:py-2 @max-[640px]/pane:gap-1 @max-[640px]/pane:px-3">
+      <span className="inline-flex items-start gap-1.5 pt-0.5 text-text-2" title={label}>
+        <span role="img" aria-label={label}>
+          <Icon icon={rowIcons[spec]} size={18} />
+        </span>
+        {count === undefined ? null : (
+          <span className="rounded-(--r-4) bg-surface-active px-1 py-0.5 text-(length:--fs-11) leading-tight font-(weight:--fw-600)">
+            {count}
+          </span>
+        )}
       </span>
       <div data-spec={spec} className="min-w-0">
         {children}
@@ -70,21 +98,22 @@ function NfoLine({
   const key = {
     in_sync: "movie.nfo.inSync",
     differs: "movie.nfo.differs",
+    external_change: "detail.nfo.sync.external_change",
     missing: "movie.nfo.missing",
     not_managed: "movie.nfo.notManaged",
     no_target: "movie.nfo.noTarget",
   } as const;
   return (
-    <div className="flex items-center gap-2 leading-[22px]">
+    <div className="flex flex-wrap items-center gap-x-2 leading-[22px]">
       <Icon
         icon={good ? Check : TriangleAlert}
         size={14}
         className={cx("shrink-0", good ? "text-ok" : "text-warn")}
       />
-      <span className="min-w-0 truncate" title={fileName}>
+      <span className="min-w-0 flex-1 basis-20 [overflow-wrap:anywhere]" title={fileName}>
         {fileName}
       </span>
-      <span className="shrink-0 text-text-muted">{t(key[nfo.sync])}</span>
+      <span className="text-text-muted">{t(key[nfo.sync])}</span>
       <button
         type="button"
         onClick={onShow}
@@ -104,6 +133,7 @@ interface TechnicalCardProps {
   detailsId: string;
   onToggleDetails: () => void;
   onShowNfo: () => void;
+  subtitleAction?: ReactNode;
   read: MediaInfoRead;
   renamed: RenamedFrom | null;
   onUndoRename: () => void;
@@ -124,6 +154,7 @@ export function TechnicalCard({
   detailsId,
   onToggleDetails,
   onShowNfo,
+  subtitleAction,
   read,
   renamed,
   onUndoRename,
@@ -138,10 +169,13 @@ export function TechnicalCard({
       ? "movie.nfo"
       : (nfo.path.split(/[\\/]/).pop() ?? "movie.nfo"));
   return (
-    <Card className="overflow-hidden px-0 py-0" aria-label={t("movie.tech.title")}>
-      <div className="flex items-center px-4 pt-3">
+    <Card className="overflow-hidden px-0! py-0! tabular-nums" aria-label={t("movie.tech.title")}>
+      <div className="flex flex-wrap items-center gap-x-2 px-4 pt-2.5">
         {copies === null ? (
-          <SectionLabel className="mb-3 flex-1">{t("movie.tech.title")}</SectionLabel>
+          <SectionLabel className="mb-2.5 flex-1 [&_h2]:flex [&_h2]:items-center [&_h2]:gap-2">
+            <Icon icon={MonitorPlay} size={16} className="text-text-2" />
+            {t("movie.tech.title")}
+          </SectionLabel>
         ) : (
           copies.tabs
         )}
@@ -151,7 +185,7 @@ export function TechnicalCard({
           aria-controls={detailsId}
           data-tech-toggle=""
           onClick={onToggleDetails}
-          className="cv-link mb-3 inline-flex shrink-0 items-center gap-1 text-(length:--fs-12) whitespace-nowrap"
+          className="cv-link mb-2.5 ml-auto inline-flex min-h-(--h-btn-sm) items-center gap-1 rounded-(--r-4) text-(length:--fs-12)"
         >
           {expanded ? t("movie.tech.hide") : t("movie.tech.showAll")}
           <Icon
@@ -179,7 +213,7 @@ export function TechnicalCard({
               {summary.videoHeadline === "" ? t("movie.tech.noVideo") : summary.videoHeadline}
             </div>
             {summary.videoDetail === "" ? null : (
-              <div className="mt-0.5 text-text-2">{summary.videoDetail}</div>
+              <div className="mt-0.5 text-pretty text-text-2">{summary.videoDetail}</div>
             )}
           </>
         )}
@@ -212,24 +246,31 @@ export function TechnicalCard({
       </SpecRow>
 
       <SpecRow label={t("movie.tech.subtitles")} count={summary.subtitles.length} spec="subtitles">
-        {summary.subtitles.length === 0 ? (
-          <span className="text-text-muted">{t("movie.tech.none")}</span>
-        ) : (
-          summary.subtitles.slice(0, SUBTITLE_LINES).map((row) => (
-            <div key={row.key} className="flex flex-wrap items-center gap-x-2 leading-[22px]">
-              <span>{row.language === "" ? t("detail.spec.unknownLanguage") : row.language}</span>
-              <span className="text-text-muted">
-                {row.source === "file"
-                  ? t("movie.tech.external", { format: row.format })
-                  : row.format}
-              </span>
-              {row.flags.map((flag) => (
-                <Tag key={flag.id}>{flag.label}</Tag>
-              ))}
-            </div>
-          ))
-        )}
-        <More count={summary.subtitles.length - SUBTITLE_LINES} />
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+          <div>
+            {summary.subtitles.length === 0 ? (
+              <span className="text-text-muted">{t("movie.tech.none")}</span>
+            ) : (
+              summary.subtitles.slice(0, SUBTITLE_LINES).map((row) => (
+                <div key={row.key} className="flex flex-wrap items-center gap-x-2 leading-[22px]">
+                  <span>
+                    {row.language === "" ? t("detail.spec.unknownLanguage") : row.language}
+                  </span>
+                  <span className="text-text-muted">
+                    {row.source === "file"
+                      ? t("movie.tech.external", { format: row.format })
+                      : row.format}
+                  </span>
+                  {row.flags.map((flag) => (
+                    <Tag key={flag.id}>{flag.label}</Tag>
+                  ))}
+                </div>
+              ))
+            )}
+            <More count={summary.subtitles.length - SUBTITLE_LINES} />
+          </div>
+          {summary.fileName !== "" && subtitleAction}
+        </div>
       </SpecRow>
 
       <SpecRow label={t("movie.tech.file")} spec="file">
@@ -237,7 +278,10 @@ export function TechnicalCard({
           <span className="text-text-muted">{t("movie.tech.noFile")}</span>
         ) : (
           <>
-            <div className="cv-selectable type-code truncate text-text" title={summary.fileName}>
+            <div
+              className="cv-selectable type-code text-text [overflow-wrap:anywhere]"
+              title={summary.fileName}
+            >
               {summary.fileName}
             </div>
             <div className="mt-0.5 text-text-2">
@@ -258,7 +302,7 @@ export function TechnicalCard({
         )}
       </SpecRow>
 
-      <SpecRow label={t("movie.tech.nfo")}>
+      <SpecRow label={t("movie.tech.nfo")} spec="nfo">
         <NfoLine nfo={nfo} onShow={onShowNfo} fileName={nfoName} />
       </SpecRow>
 

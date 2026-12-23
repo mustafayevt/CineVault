@@ -8,6 +8,8 @@ import { SYMBOL } from "./brandPaths";
 interface PlaceholderPosterProps {
   /** The best-known title: the matched title, else the one parsed from the file name. */
   title: string;
+  /** Leave the lower edge free for a copies badge. */
+  reserveBadge?: boolean;
   className?: string;
 }
 
@@ -167,12 +169,14 @@ function motifShape(motif: Motif, c1: string, c2: string, ink: string): ReactNod
 }
 
 /** The generated poster as an SVG that fills its box (`slice`, so any 2:3-ish box works). */
-function PosterArtSvg({ title, className }: { title: string; className?: string }) {
+function PosterArtSvg({ title, className, reserveBadge }: PlaceholderPosterProps) {
   const art = posterArt(title);
   const [c1, c2] = art.palette;
   const { lines, small } = posterLines(title);
   const size = small ? 17 : 21;
-  const top = 300 - 18 - (lines.length - 1) * size * 1.08;
+  // A 20px badge inset 7px on a 120px poster needs 45 SVG units, plus air.
+  const baseline = reserveBadge ? 242 : 282;
+  const top = baseline - (lines.length - 1) * size * 1.08;
   return (
     <svg
       viewBox="0 0 200 300"
@@ -184,9 +188,9 @@ function PosterArtSvg({ title, className }: { title: string; className?: string 
       {motifShape(art.motif, c1, c2, art.ink)}
       <rect
         x="0"
-        y="210"
+        y={reserveBadge ? 170 : 210}
         width="200"
-        height="90"
+        height={reserveBadge ? 130 : 90}
         fill={art.dark ? "#000" : "#fff"}
         opacity={art.dark ? 0.28 : 0.2}
       />
@@ -226,7 +230,11 @@ function PosterArtSvg({ title, className }: { title: string; className?: string 
  * fills its positioned parent. The title is the accessible name, so the card or row that holds it
  * does not need to repeat it.
  */
-export function PlaceholderPoster({ title, className }: PlaceholderPosterProps) {
+export function PlaceholderPoster({
+  title,
+  className,
+  reserveBadge = false,
+}: PlaceholderPosterProps) {
   const name = posterTitle(title) || title;
   return (
     <div
@@ -235,7 +243,7 @@ export function PlaceholderPoster({ title, className }: PlaceholderPosterProps) 
       aria-label={name}
       className={cx("absolute inset-0 overflow-hidden rounded-[inherit]", className)}
     >
-      <PosterArtSvg title={title} />
+      <PosterArtSvg title={title} reserveBadge={reserveBadge} />
     </div>
   );
 }

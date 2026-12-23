@@ -2,7 +2,7 @@
 //! release is compared with for the "Better than your copy" marker.
 
 use cv_db::Database;
-use cv_db::repo::{children_of, get_item, items_by_provider_id};
+use cv_db::repo::{get_item, items_by_provider_id};
 use std::cmp::Reverse;
 
 use cv_domain::{CalendarDate, Item, ItemDetail, ItemId, MediaFile, MediaFileType, MediaSource};
@@ -238,36 +238,48 @@ pub(super) fn movie_copies(db: &Database, tmdb_id: u64) -> Result<Vec<MovieCopy>
     Ok(copies)
 }
 
-/// The episode items of a show that have a video, with their aired numbers, in aired order.
+/// Aired slot and, when a video has been probed, its comparison quality.
+type HeldEpisode = (u16, u16, Option<LibraryCopy>);
+
+/// Episodes and season rows are siblings under the show. Select the largest
+/// probed video as in copy_of, falling back to an unprobed video so that the
+/// Wishlist still recognises the episode as held. No episode detail reads.
 pub(super) fn held_episodes(
     db: &Database,
     show: ItemId,
-) -> Result<Vec<(u16, u16, Item)>, cv_db::DbError> {
-    let mut held = Vec::new();
-    for season_id in db.read(|c| children_of(c, show))? {
-        for episode_id in db.read(|c| children_of(c, season_id))? {
-            let Some(episode) = db.read(|c| get_item(c, episode_id))? else {
-                continue;
+) -> Result<Vec<HeldEpisode>, cv_db::DbError> {
+    db.read(|conn| {
+        let mut stmt = conn.prepare_cached(
+            "SELECT n.season, n.episode, e.media_source, m.width, m.height, m.hdr_formats,
+                    m.container_format <> ''
+               FROM item e
+               JOIN episode_number n ON n.item_id = e.id AND n.ordering = 'aired'
+               JOIN media_file m ON m.id = (
+                   SELECT v.id FROM media_file v
+                    WHERE v.item_id = e.id AND v.kind = 'video'
+                    ORDER BY (v.container_format <> '') DESC, v.size_bytes DESC, v.position DESC
+                    LIMIT 1)
+              WHERE e.parent_id = ?1 AND e.kind = 'episode' AND e.trashed_entry IS NULL
+                AND n.season BETWEEN 0 AND 65535 AND n.episode BETWEEN 0 AND 65535
+              ORDER BY n.season, n.episode, e.id",
+        )?;
+        let mut rows = stmt.query([show.0])?;
+        let mut held = Vec::new();
+        while let Some(row) = rows.next()? {
+            let copy = if row.get::<_, bool>(6)? {
+                let formats: Vec<String> = serde_json::from_str(&row.get::<_, String>(5)?)?;
+                Some(LibraryCopy {
+                    resolution: resolution_of(row.get(3)?, row.get(4)?),
+                    source: MediaSource::parse(&row.get::<_, String>(2)?).unwrap_or_default(),
+                    hdr: hdr_of(&formats),
+                })
+            } else {
+                None
             };
-            let ItemDetail::Episode(fields) = &episode.detail else {
-                continue;
-            };
-            let has_video = episode
-                .core
-                .media_files
-                .iter()
-                .any(|f| f.kind == MediaFileType::Video);
-            let number = fields.numbers.display(&cv_domain::EpisodeGroup::aired());
-            if let (true, Some(number)) = (has_video, number)
-                && let (Ok(season), Ok(number)) =
-                    (u16::try_from(number.season), u16::try_from(number.episode))
-            {
-                held.push((season, number, episode));
-            }
+            held.push((row.get(0)?, row.get(1)?, copy));
         }
-    }
-    held.sort_by_key(|(season, episode, _)| (*season, *episode));
-    Ok(held)
+        Ok(held)
+    })
 }
 
 /// The aired episodes of a show's provider list that the library holds no video of.
@@ -373,7 +385,7 @@ pub(super) fn library_copy(
             Scope::Season(s) => *season == s,
             Scope::Show | Scope::Movie => true,
         })
-        .filter_map(|(_, _, item)| copy_of(&item));
+        .filter_map(|(_, _, copy)| copy);
     Ok(shared_quality(in_scope))
 }
 
@@ -473,6 +485,72 @@ mod tests {
             missing_of(&show, &held, today),
             [(4, 5), (4, 6)],
             "unaired, undated and held episodes are not missing"
+        );
+    }
+
+    #[test]
+    fn direct_episode_children_are_held_and_compared_in_aired_order() {
+        use cv_db::repo::insert_item;
+        use cv_domain::EpisodeNumber;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().join("library.db")).unwrap();
+        let id = db
+            .write(|conn| {
+                let mut show = Item::show("Series");
+                if let ItemDetail::Show(fields) = &mut show.detail {
+                    fields.missing_episodes = vec![
+                        missing(1, 2, CalendarDate::new(2000, 1, 1)),
+                        missing(1, 3, CalendarDate::new(2000, 1, 2)),
+                    ];
+                }
+                let id = insert_item(conn, &show)?;
+                insert_item(conn, &Item::season(id, 1))?;
+                for number in [4, 1, 2, 3] {
+                    let mut episode = Item::episode(id, "Episode");
+                    if let ItemDetail::Episode(fields) = &mut episode.detail {
+                        fields.numbers.set(EpisodeNumber::aired(1, number));
+                    }
+                    if number != 1 {
+                        let mut video = MediaFile::new(MediaFileType::Video, "d", "local.mkv");
+                        video.size_bytes = 20;
+                        episode.core.media_files.push(video);
+                        if number == 2 {
+                            let mut read = MediaFile::new(MediaFileType::Video, "d", "read.mkv");
+                            read.width = 1920;
+                            read.size_bytes = 10;
+                            read.container_format = "Matroska".into();
+                            episode.core.media_files.push(read);
+                        }
+                    }
+                    let episode = insert_item(conn, &episode)?;
+                    if number == 3 {
+                        conn.execute(
+                            "UPDATE item SET trashed_entry = 1 WHERE id = ?1",
+                            [episode.0],
+                        )?;
+                    }
+                }
+                Ok(id)
+            })
+            .unwrap();
+        let link = LibraryLink {
+            item: id,
+            name: "Series".into(),
+        };
+        assert_eq!(
+            holding_of(&db, &link, 42).unwrap(),
+            Some(LibraryHolding::Show(ShowHolding {
+                held: vec![(1, 2), (1, 4)],
+                missing: vec![(1, 3)]
+            }))
+        );
+        let known = library_copy(&db, Some(&link), Some(42), Scope::Episode(1, 2)).unwrap();
+        assert_eq!(known.unwrap().resolution, Resolution::R1080);
+        assert!(
+            library_copy(&db, Some(&link), Some(42), Scope::Episode(1, 4))
+                .unwrap()
+                .is_none()
         );
     }
 

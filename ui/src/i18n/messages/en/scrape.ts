@@ -83,6 +83,7 @@ export const scrape = {
     "{count, plural, one {# result} other {# results}} from {providers}",
   "scrapePage.candidates.none": "No title found for this search. Change the title or paste an ID.",
   "scrapePage.candidates.score": "{percent}%",
+  "scrapePage.why.spelling": "Found using “{title}”",
   "scrapePage.why.titleMatches": "Title matches",
   "scrapePage.why.titlePartly": "Title partly matches",
   "scrapePage.why.yearMatches": "year matches",

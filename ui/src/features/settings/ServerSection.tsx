@@ -142,35 +142,46 @@ export function ServerSection() {
           </Button>
         ) : (
           <div className="flex max-w-[360px] flex-col gap-2">
-            <input
-              type="password"
-              autoComplete="current-password"
-              placeholder={t("settingsPage.server.password.current")}
-              value={current}
-              onChange={(event) => setCurrent(event.target.value)}
-              className="w-full rounded-(--r-8) border border-solid border-line-section bg-surface-well px-2.5 py-1.5 text-(length:--fs-13)"
-            />
-            <input
-              type="password"
-              autoComplete="new-password"
-              placeholder={t("settingsPage.server.password.new")}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              className="w-full rounded-(--r-8) border border-solid border-line-section bg-surface-well px-2.5 py-1.5 text-(length:--fs-13)"
-            />
-            <input
-              type="password"
-              autoComplete="new-password"
-              placeholder={t("settingsPage.server.password.confirm")}
-              value={confirm}
-              onChange={(event) => setConfirm(event.target.value)}
-              className="w-full rounded-(--r-8) border border-solid border-line-section bg-surface-well px-2.5 py-1.5 text-(length:--fs-13)"
-            />
-            <div className="flex gap-2">
+            <label className="flex flex-col gap-1 text-(length:--fs-12) text-text-2">
+              {t("settingsPage.server.password.current")}
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder={t("settingsPage.server.password.current")}
+                value={current}
+                onChange={(event) => setCurrent(event.target.value)}
+                className="w-full rounded-(--r-8) border border-solid border-line-section bg-surface-well px-2.5 py-1.5 text-(length:--fs-13)"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-(length:--fs-12) text-text-2">
+              {t("settingsPage.server.password.new")}
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={t("settingsPage.server.password.new")}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="w-full rounded-(--r-8) border border-solid border-line-section bg-surface-well px-2.5 py-1.5 text-(length:--fs-13)"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-(length:--fs-12) text-text-2">
+              {t("settingsPage.server.password.confirm")}
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={t("settingsPage.server.password.confirm")}
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+                className="w-full rounded-(--r-8) border border-solid border-line-section bg-surface-well px-2.5 py-1.5 text-(length:--fs-13)"
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => void change()}>
                 {t("settingsPage.server.password.change")}
               </Button>
-              <Button onClick={() => setChanging(false)}>Cancel</Button>
+              <Button onClick={() => setChanging(false)}>
+                {t("settingsPage.browserAccess.cancel")}
+              </Button>
             </div>
           </div>
         )}

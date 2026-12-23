@@ -154,7 +154,7 @@ fn nothing_opens_while_the_feature_is_off() {
 // ------------------------------------------------------------------ torrent files
 
 fn torrent_bytes() -> Vec<u8> {
-    let mut bytes = b"d8:announce23:udp://tracker.example:804:infod6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:".to_vec();
+    let mut bytes = b"d8:announce24:udp://tracker.example:804:infod6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:".to_vec();
     bytes.extend_from_slice(&[7u8; 20]);
     bytes.extend_from_slice(b"ee");
     bytes

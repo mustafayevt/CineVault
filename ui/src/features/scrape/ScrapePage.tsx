@@ -5,10 +5,14 @@ import { Check, KeyRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "../../components/Button";
-import { Icon } from "../../components/Icon";
 import { SegmentedControl } from "../../components/SegmentedControl";
-import { Skeleton } from "../../components/Skeleton";
 import { useListSelection } from "../../components/useListSelection";
+import {
+  WorkspaceEmpty,
+  WorkspaceError,
+  WorkspaceLoading,
+  WorkspaceToolbar,
+} from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { useKeyAttention } from "../providers/useKeyAttention";
@@ -42,14 +46,11 @@ function EmptyScrape() {
   const attention = useKeyAttention();
   const paused = attention?.identification_paused === true;
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-      <Icon icon={paused ? KeyRound : Check} size={24} className="text-text-muted" />
-      <h2 className="m-0 text-(length:--fs-16) font-(weight:--fw-700)">
-        {paused ? t("scrapePage.noKey.title") : t("scrapePage.empty.title")}
-      </h2>
-      <p className="m-0 max-w-[44ch] text-text-2">
-        {paused ? t("scrapePage.noKey.body") : t("scrapePage.empty.body")}
-      </p>
+    <WorkspaceEmpty
+      heading={paused ? t("scrapePage.noKey.title") : t("scrapePage.empty.title")}
+      description={paused ? t("scrapePage.noKey.body") : t("scrapePage.empty.body")}
+      icon={paused ? KeyRound : Check}
+    >
       {paused ? (
         <Link
           to="/settings/providers"
@@ -62,7 +63,7 @@ function EmptyScrape() {
           {t("scrapePage.empty.back")}
         </Link>
       )}
-    </div>
+    </WorkspaceEmpty>
   );
 }
 
@@ -194,12 +195,9 @@ function ScrapeView({ queue, tab, onTab }: ScrapeViewProps) {
       className="relative flex h-full min-h-0 flex-col outline-none @max-[640px]/pane:overflow-y-auto"
     >
       <h1 className="sr-only">{t("scrapePage.region")}</h1>
-      <div className="relative flex h-12 shrink-0 items-center gap-2.5 px-6 @max-[640px]/pane:h-auto @max-[640px]/pane:flex-wrap @max-[640px]/pane:px-4 @max-[640px]/pane:py-2">
-        <span
-          aria-hidden="true"
-          className="absolute right-6 bottom-0 left-6 h-px bg-line-section @max-[640px]/pane:right-4 @max-[640px]/pane:left-4"
-        />
+      <WorkspaceToolbar wrap>
         <SegmentedControl<QueueTab>
+          className="max-w-full overflow-x-auto [scrollbar-width:none] @max-[640px]/pane:[&>button]:shrink-0"
           aria-label={t("scrapePage.tabs")}
           value={tab}
           onChange={onTab}
@@ -227,7 +225,7 @@ function ScrapeView({ queue, tab, onTab }: ScrapeViewProps) {
         >
           {t("scrapePage.accept", { count: confidentCount })}
         </Button>
-      </div>
+      </WorkspaceToolbar>
 
       {everythingEmpty ? (
         <EmptyScrape />
@@ -237,16 +235,13 @@ function ScrapeView({ queue, tab, onTab }: ScrapeViewProps) {
         <div className="flex min-h-0 flex-1 @max-[640px]/pane:flex-none @max-[640px]/pane:flex-col">
           <div className="flex w-[330px] shrink-0 flex-col border-r border-solid border-line-section @max-[860px]/pane:w-[260px] @max-[640px]/pane:h-[260px] @max-[640px]/pane:w-full @max-[640px]/pane:border-r-0 @max-[640px]/pane:border-b">
             {queue.error !== null ? (
-              <div role="alert" className="flex flex-col items-start gap-2 px-6 py-3">
-                <p className="m-0 text-danger">{t("scrapePage.queue.loadFailed")}</p>
-                <Button onClick={queue.refetch}>{t("scrapePage.queue.retry")}</Button>
-              </div>
+              <WorkspaceError
+                message={t("scrapePage.queue.loadFailed")}
+                retry={t("scrapePage.queue.retry")}
+                onRetry={queue.refetch}
+              />
             ) : queue.loading && slots.length === 0 ? (
-              <div aria-busy="true" className="flex flex-col gap-1 px-6 py-3">
-                {[0, 1, 2, 3].map((n) => (
-                  <Skeleton key={n} shape="line" width="100%" height="72px" />
-                ))}
-              </div>
+              <WorkspaceLoading label={t("scrapePage.queue")} rows={4} rowHeight="72px" />
             ) : slots.length === 0 ? (
               <p className="m-0 px-6 py-4 text-text-muted">{t("scrapePage.queue.empty")}</p>
             ) : (

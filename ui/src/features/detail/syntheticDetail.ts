@@ -1,3 +1,4 @@
+import { sampleFilm, showcase } from "../images/showcase";
 import type { MovieDetail, MovieDetailBackend, NfoPreview } from "./detailBackend";
 import { syntheticLifecycle, syntheticScrapedLifecycle } from "../lifecycle/syntheticLifecycle";
 import { DetailRequestError } from "./detailBackend";
@@ -221,7 +222,8 @@ const NO_STREAM: Stream = {
 };
 
 export function syntheticMovieDetail(now: number = Date.now()): MovieDetail {
-  const base = "Dune Part Two (2024) [2160p] [WEB-DL] [DV HDR10] [TrueHD Atmos 7.1]";
+  const stem = showcase ? "Orbital (2025)" : "Dune Part Two (2024)";
+  const base = stem + " [2160p] [WEB-DL] [DV HDR10] [TrueHD Atmos 7.1]";
   const folder = `D:\\Media\\Movies\\${base}`;
   const image = (n: number, thumbhash: string) => ({ key: KEY(n), thumbhash, ambient: null });
   const slot = (
@@ -450,8 +452,8 @@ export function syntheticMovieDetail(now: number = Date.now()): MovieDetail {
       { kind: "poster", name: "poster.jpg", size_bytes: 1_100_000 },
       { kind: "fanart", name: "fanart.jpg", size_bytes: 2_400_000 },
       { kind: "clearlogo", name: "clearlogo.png", size_bytes: 88_000 },
-      { kind: "trailer", name: "Dune Part Two (2024)-trailer.mkv", size_bytes: 212_000_000 },
-      { kind: "subtitle", name: "Dune Part Two (2024).tr.srt", size_bytes: 94_000 },
+      { kind: "trailer", name: stem + "-trailer.mkv", size_bytes: 212_000_000 },
+      { kind: "subtitle", name: stem + ".tr.srt", size_bytes: 94_000 },
     ],
     artwork: [
       slot("poster", "poster.jpg", 2, POSTER_HASH, 2000, 3000, 1_100_000),
@@ -470,7 +472,7 @@ export function syntheticMovieDetail(now: number = Date.now()): MovieDetail {
         quality: "2160p",
         language: "en",
         url: "https://example.test/trailer-3",
-        local_file: "Dune Part Two (2024)-trailer.mkv",
+        local_file: stem + "-trailer.mkv",
       },
       {
         name: "Official Trailer 2",
@@ -521,7 +523,7 @@ export function syntheticMovieDetail(now: number = Date.now()): MovieDetail {
         codec_id: "S_TEXT/UTF8",
       },
       {
-        file_name: "Dune Part Two (2024).tr.srt",
+        file_name: stem + ".tr.srt",
         language: "tr",
         codec: "SubRip",
         title: "",
@@ -659,6 +661,73 @@ export function createSyntheticDetailBackend(): MovieDetailBackend {
       throw new DetailRequestError("not_found", "That movie is not in the library any more.");
     }
     const movie = { ...syntheticMovieDetail(), id, watched, play_count: playCount };
+    if (import.meta.env.DEV && showcase) {
+      const film = sampleFilm(Number(id) - 1);
+      if (film)
+        return {
+          ...movie,
+          title: film.title,
+          year: film.year,
+          poster: film.poster,
+          backdrop: film.position === 0 ? movie.backdrop : null,
+          tags:
+            film.position === 0
+              ? [
+                  "space exploration",
+                  "astronaut",
+                  "solar storm",
+                  "isolation",
+                  "survival",
+                  "radio signal",
+                  "desert planet",
+                  "space travel",
+                  "distant moon",
+                  "first contact",
+                  "scientific expedition",
+                  "search and rescue",
+                  "deep space",
+                  "lost communication",
+                  "eclipse",
+                  "mystery",
+                  "artificial intelligence",
+                  "human resilience",
+                ]
+              : [],
+          tagline: film.position === 0 ? "The last signal came from below." : "",
+          collection:
+            film.position === 0
+              ? { id: "900", name: "Orbital Collection", owned: 2, total: 3 }
+              : null,
+          runtime_minutes: 143,
+          release_date: film.year + "-03-01",
+          directors: ["Lena Wilder"],
+          writers: ["Lena Wilder", "Evan Cole"],
+          studios: ["Meridian Pictures"],
+          plot:
+            film.position === 0
+              ? "After a solar storm cuts the last link to Earth, a surveyor stranded on a distant moon follows a radio signal across a desert that should be empty."
+              : "",
+          credits: movie.credits.map((c, i) => ({
+            ...c,
+            name:
+              [
+                "Theo Ellis",
+                "Naomi Stone",
+                "Miles Park",
+                "Jules Waters",
+                "Tess Bryant",
+                "Amir Ali",
+                "Isla Dawn",
+                "Lucas Reed",
+                "Lena Wilder",
+                "Evan Cole",
+                "Rose Diaz",
+              ][i] ?? c.name,
+            role:
+              ["Sol", "Kara", "Avery", "The Pilot", "Mira", "Ravi", "Elena", "Kai"][i] ?? c.role,
+          })),
+        };
+    }
     if (id === "2") return syntheticMixedRatings(movie);
     const copy = copyFixtureAt(Number(id) - 1);
     if (copy !== undefined) return syntheticCopy(movie, copy);

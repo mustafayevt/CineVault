@@ -27,6 +27,8 @@ pub enum NfoSync {
     InSync,
     /// The file is CineVault's but says something else.
     Differs,
+    /// The NFO was changed or removed after the last successful read or rewrite.
+    ExternalChange,
     /// There is no NFO file yet.
     Missing,
     /// A file with the NFO's name exists but is not CineVault's; a rewrite would leave it alone.
@@ -111,6 +113,21 @@ fn tv_preview(connector: TvConnector, targets: Option<&NfoTargets>, rendered: &s
 }
 
 impl NfoService {
+    fn check_external(
+        &self,
+        targets: Option<&NfoTargets>,
+        mut preview: NfoPreview,
+    ) -> Result<Option<NfoPreview>, NfoError> {
+        if let Some(targets) = targets
+            && let Some(path) = super::revision::Versions::inspect(&self.db, targets)?.conflict()
+        {
+            preview.path = Some(path.to_owned());
+            preview.file_text = sync_of(Some(path), &preview.text).1;
+            preview.sync = NfoSync::ExternalChange;
+        }
+        Ok(Some(preview))
+    }
+
     /// Renders the NFO of a movie as Rewrite NFO would and compares it with the file on disk.
     /// Returns `None` when `id` is not a movie. Nothing is written.
     ///
@@ -140,13 +157,16 @@ impl NfoService {
         let rendered = render_movie_nfo_for(settings.movie_connector, &movie, &options);
         let path = targets.as_ref().and_then(|t| t.write.first().cloned());
         let (sync, file_text) = sync_of(path.as_deref(), &rendered);
-        Ok(Some(NfoPreview {
-            text: rendered.replace("\r\n", "\n"),
-            format: format_name(settings.movie_connector),
-            path,
-            sync,
-            file_text,
-        }))
+        self.check_external(
+            targets.as_ref(),
+            NfoPreview {
+                text: rendered.replace("\r\n", "\n"),
+                format: format_name(settings.movie_connector),
+                path,
+                sync,
+                file_text,
+            },
+        )
     }
 
     /// Renders the `tvshow.nfo` a rewrite would write for a show and compares it with the file on
@@ -181,11 +201,10 @@ impl NfoService {
             apply_old_show_nfo(&mut show, &old, &tv.common);
         }
         let rendered = render_show_nfo(settings.tv_connector, &show, tv);
-        Ok(Some(tv_preview(
-            settings.tv_connector,
+        self.check_external(
             targets.as_ref(),
-            &rendered,
-        )))
+            tv_preview(settings.tv_connector, targets.as_ref(), &rendered),
+        )
     }
 
     /// Renders the NFO a rewrite would write for the video file an episode sits in (the episodes
@@ -254,10 +273,9 @@ impl NfoService {
             apply_old_episode_nfo(&mut models, &old, &tv.common);
         }
         let rendered = render_episode_nfo(settings.tv_connector, &models, tv);
-        Ok(Some(tv_preview(
-            settings.tv_connector,
+        self.check_external(
             targets.as_ref(),
-            &rendered,
-        )))
+            tv_preview(settings.tv_connector, targets.as_ref(), &rendered),
+        )
     }
 }

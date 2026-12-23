@@ -482,6 +482,14 @@ async fn unreleased_and_undated_films_never_count_as_missing() {
     assert_eq!((page.owned, page.total), (1, 2));
     let titles: Vec<_> = page.entries.iter().map(|e| e.title.as_str()).collect();
     assert_eq!(titles, ["Dune", "Dune: Part Two"]);
+    let gaps = lab.db.read(cv_db::repo::gaps::library_gaps).unwrap();
+    let collection = &gaps.collections[0];
+    assert!(collection.coverage_known);
+    assert_eq!(collection.owned, 1);
+    assert_eq!(collection.missing.len(), 2);
+    assert_eq!(collection.missing[0].title, "Dune: Part Two");
+    assert_eq!(collection.missing[1].title, "Dune: Part Three");
+    assert_eq!(collection.missing[1].date, Some(date(2099, 12, 18)));
     assert!(
         service.list().unwrap().is_empty(),
         "one owned movie is not enough to list the collection"

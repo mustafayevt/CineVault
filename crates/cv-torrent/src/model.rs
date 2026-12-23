@@ -137,7 +137,15 @@ pub fn web_page(url: &str) -> Option<String> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
-    (!rest.is_empty() && !rest.starts_with('/') && !url.chars().any(char::is_whitespace))
+    if rest.is_empty()
+        || rest.starts_with('/')
+        || url.contains('\\')
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let address = reqwest::Url::parse(url).ok()?;
+    (address.has_host() && address.username().is_empty() && address.password().is_none())
         .then(|| url.to_owned())
 }
 

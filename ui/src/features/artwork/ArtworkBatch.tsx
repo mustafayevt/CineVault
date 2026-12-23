@@ -7,6 +7,7 @@ import { Icon } from "../../components/Icon";
 import { IconButton } from "../../components/IconButton";
 import { PlaceholderPoster } from "../../components/PlaceholderPoster";
 import { Skeleton } from "../../components/Skeleton";
+import { WorkspaceToolbar } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { cx } from "../../lib/cx";
@@ -117,11 +118,7 @@ export function ArtworkBatch({ ids, type }: ArtworkBatchProps) {
   const shown = ids.slice(windowStart, windowStart + STRIP_WINDOW);
 
   const header = (
-    <div className="relative flex h-12 shrink-0 items-center gap-2.5 px-6 @max-[640px]/pane:h-auto @max-[640px]/pane:flex-wrap @max-[640px]/pane:gap-y-1.5 @max-[640px]/pane:px-4 @max-[640px]/pane:py-2">
-      <span
-        aria-hidden="true"
-        className="absolute right-6 bottom-0 left-6 h-px bg-line-section @max-[640px]/pane:right-4 @max-[640px]/pane:left-4"
-      />
+    <WorkspaceToolbar wrap>
       <IconButton
         aria-label={t("artworkPicker.batch.previous")}
         icon={ChevronLeft}
@@ -174,7 +171,7 @@ export function ArtworkBatch({ ids, type }: ArtworkBatchProps) {
       <Button variant="ghost" onClick={close}>
         {t("artworkPicker.done")}
       </Button>
-    </div>
+    </WorkspaceToolbar>
   );
 
   return (

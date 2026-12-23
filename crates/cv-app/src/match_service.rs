@@ -206,6 +206,7 @@ pub enum TickVerdict {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TickKind {
     Title,
+    Spelling,
     Runtime,
     Language,
     Year,
@@ -1582,6 +1583,7 @@ fn chosen_candidate(
         breakdown: ScoreBreakdown {
             similarity: 1.0,
             similarity_source: SimilaritySource::ExactId,
+            matched_spelling: None,
             year_penalty: 0.0,
             poster_penalty: 0.0,
             base: 1.0,
@@ -1802,6 +1804,9 @@ fn evidence_ticks(
         title_verdict,
         format!("title {:.2}", breakdown.similarity),
     ));
+    if let Some(spelling) = &breakdown.matched_spelling {
+        ticks.push(tick(TickKind::Spelling, TickVerdict::Unknown, spelling));
+    }
     for term in &breakdown.evidence {
         let agree = term.verdict == Verdict::Agree;
         let verdict = if agree {

@@ -1,3 +1,6 @@
+import { sampleImage, showcase } from "./showcase";
+if (import.meta.env.DEV && showcase) void import("./showcase.css");
+
 /**
  * Placeholder pictures for the synthetic backend (a plain browser, `bun run shots`): flat-colour
  * bands and dunes, drawn here, so the detail pages can be judged with a real backdrop, poster
@@ -54,5 +57,12 @@ const PICTURES: Readonly<Record<string, string>> = {
 
 /** The placeholder picture for a fixture image key, or null for any other key. */
 export function syntheticImageUrl(imageKey: string): string | null {
+  if (import.meta.env.DEV && showcase) {
+    if (imageKey === key(2) || imageKey === key(5)) return sampleImage(key(1000));
+    if (imageKey === key(4)) return sampleImage(key(1));
+    if (imageKey === key(3)) return LOGO.replace("NOCTURNE", "ORBITAL");
+    const image = sampleImage(imageKey);
+    if (image) return image;
+  }
   return PICTURES[imageKey] ?? null;
 }

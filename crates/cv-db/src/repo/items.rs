@@ -195,6 +195,7 @@ fn kind_columns(detail: &ItemDetail) -> DbResult<KindColumns> {
             k.english_title = s.english_title.clone();
             k.sort_title = s.sort_title.clone();
             k.ext.missing_movies = s.missing_movies.clone();
+            k.ext.upcoming_movies = s.upcoming_movies.clone();
         }
         ItemDetail::Show(s) => {
             k.english_title = s.english_title.clone();
@@ -642,6 +643,7 @@ fn read_item_row(row: &Row<'_>) -> DbResult<Item> {
             english_title: row.get("english_title")?,
             sort_title: row.get("sort_title")?,
             missing_movies: ext.missing_movies,
+            upcoming_movies: ext.upcoming_movies,
         }),
         ItemKind::Show => ItemDetail::Show(ShowFields {
             english_title: row.get("english_title")?,

@@ -1,3 +1,4 @@
+import type { Palette } from "./palettes";
 import type { MotionPreference, ThemePreference } from "./appearance";
 
 /**
@@ -10,6 +11,7 @@ export const BOOT_LOOK_KEY = "cv.boot-look";
 
 export interface BootLook {
   theme: ThemePreference;
+  palette?: Palette;
   motion: MotionPreference;
   /** The app zoom in percent; a look saved before the zoom existed has none. */
   zoom?: number;

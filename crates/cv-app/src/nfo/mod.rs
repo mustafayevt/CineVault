@@ -20,6 +20,7 @@ pub mod preview;
 mod readback;
 pub mod report;
 pub mod retention;
+mod revision;
 mod rewrite;
 pub mod service;
 pub mod settings;

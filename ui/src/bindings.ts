@@ -32,6 +32,12 @@ export const commands = {
 	cancelJob: (id: number) => __TAURI_INVOKE<boolean>("cancel_job", { id }),
 	/**  Opens the stream of notices. Call it once; the stream lives as long as the window. */
 	subscribeNotices: (onNotice: Channel<NoticeDto>) => __TAURI_INVOKE<void>("subscribe_notices", { onNotice }),
+	manageBackups: (action: BackupActionDto, password: string | null) => typedError<BackupSummaryDto, string>(__TAURI_INVOKE("manage_backups", { action, password })),
+	subtitlesConfigured: () => typedError<boolean, string>(__TAURI_INVOKE("subtitles_configured")),
+	configureSubtitles: (account: SubtitleAccountDto | null) => typedError<null, string>(__TAURI_INVOKE("configure_subtitles", { account })),
+	subtitleTarget: (id: string) => typedError<SubtitleTargetDto, string>(__TAURI_INVOKE("subtitle_target", { id })),
+	searchSubtitles: (id: string, language: string, forced: boolean, sdh: boolean) => typedError<SubtitleResultDto[], string>(__TAURI_INVOKE("search_subtitles", { id, language, forced, sdh })),
+	downloadSubtitle: (id: string, token: string) => typedError<SubtitleSavedDto, string>(__TAURI_INVOKE("download_subtitle", { id, token })),
 	/**  Returns the stored settings (those that differ from their defaults). */
 	getSettings: () => __TAURI_INVOKE<SettingsSnapshotDto>("get_settings"),
 	/**  Saves one setting. `value_json` is the JSON text of the new value. */
@@ -282,7 +288,9 @@ export const commands = {
 	listLibraryWindow: (query: LibraryQueryDto, offset: number, limit: number) => typedError<LibraryWindowDto, LibraryCommandError>(__TAURI_INVOKE("list_library_window", { query, offset, limit })),
 	/**  Rows `offset..offset + limit` of a listing with every table column, and the total. */
 	listLibraryRows: (query: LibraryQueryDto, offset: number, limit: number) => typedError<LibraryRowsWindowDto, LibraryCommandError>(__TAURI_INVOKE("list_library_rows", { query, offset, limit })),
+	listLibraryIndex: (query: LibraryQueryDto) => typedError<[string, number][], LibraryCommandError>(__TAURI_INVOKE("list_library_index", { query })),
 	libraryCounts: () => typedError<LibraryCountsDto, LibraryCommandError>(__TAURI_INVOKE("library_counts")),
+	libraryGaps: () => typedError<LibraryGapsDto, LibraryCommandError>(__TAURI_INVOKE("library_gaps")),
 	/**  The matching titles grouped by library folder label, with their counts. */
 	librarySourceGroups: (query: LibraryQueryDto) => typedError<SourceGroupDto[], LibraryCommandError>(__TAURI_INVOKE("library_source_groups", { query })),
 	/**
@@ -784,6 +792,9 @@ export const commands = {
 	 *  is refused. The reply holds the previous values for Undo.
 	 */
 	saveItemEdit: (id: string, changes: EditFieldDto[]) => typedError<EditSavedDto, EditCommandError>(__TAURI_INVOKE("save_item_edit", { id, changes })),
+	saveEpisodeEdit: (id: string, changes: EditFieldDto[], protect: string[], unprotect: string[]) => typedError<EpisodeEditSavedDto, EditCommandError>(__TAURI_INVOKE("save_episode_edit", { id, changes, protect, unprotect })),
+	saveEpisodeEdits: (edits: EpisodeEditDto[]) => typedError<EpisodeEditSavedDto[], EditCommandError>(__TAURI_INVOKE("save_episode_edits", { edits })),
+	previewEpisodeEdit: (id: string) => typedError<EditFieldDto[], EpisodeScrapeCommandError>(__TAURI_INVOKE("preview_episode_edit", { id })),
 	/**  Locks or unlocks one field against scraping and NFO re-reading. `field` is a lock key. */
 	setFieldLock: (id: string, field: string, locked: boolean) => typedError<null, EditCommandError>(__TAURI_INVOKE("set_field_lock", { id, field, locked })),
 	/**  Locks or unlocks the whole item. */
@@ -985,6 +996,32 @@ export type AssignEpisodeDto = {
 	season: number | null,
 	episode: number | null,
 	write: EpisodeWriteDto,
+};
+
+export type BackupActionDto = { kind: "list" } | { kind: "create" } | { kind: "configure"; interval_days: number; keep: number; folder: string | null } | { kind: "verify"; name: string } | { kind: "schedule"; name: string; digest: string; scope: RestoreScopeDto } | { kind: "cancel" };
+
+export type BackupReportDto = {
+	digest: string,
+	schema: number,
+	settings: number | null,
+	items: number,
+	files: number,
+	missing: number,
+	inaccessible: number,
+	changed: number,
+	examples: string[],
+	canceled_jobs: number,
+};
+
+export type BackupSummaryDto = {
+	unavailable: boolean,
+	directory: string,
+	interval_days: number,
+	keep: number,
+	copies: string[],
+	created: string | null,
+	pending: string | null,
+	report: BackupReportDto | null,
 };
 
 /**  A title sent to the Recycle Bin / Trash. */
@@ -1710,6 +1747,19 @@ export type EpisodeDetailDto = {
 	next: TvEpisodeLinkDto | null,
 };
 
+export type EpisodeEditDto = {
+	id: string,
+	changes: EditFieldDto[],
+	protect: string[],
+	unprotect: string[],
+};
+
+export type EpisodeEditSavedDto = {
+	saved: EditSavedDto,
+	added_locks: string[],
+	removed_locks: string[],
+};
+
 /**  One entry of the provider's episode list that fits the typed title. */
 export type EpisodeHitDto = {
 	title: string,
@@ -1828,7 +1878,7 @@ export type ErasedTitleDto = {
 };
 
 /**  What an evidence check is about. */
-export type EvidenceKindDto = "title" | "runtime" | "language" | "year" | "id";
+export type EvidenceKindDto = "title" | "spelling" | "runtime" | "language" | "year" | "id";
 
 /**  Whether a candidate agrees with what is known locally. `unknown` means nothing to compare. */
 export type EvidenceVerdictDto = "agree" | "conflict" | "unknown";
@@ -1995,6 +2045,40 @@ export type FolderChildDto = {
 
 /**  What the contents of a folder look like. */
 export type FolderGuessDto = "movies" | "tv" | "mixed" | "empty";
+
+export type GapCollectionDto = {
+	id: string,
+	title: string,
+	owned: number,
+	coverageKnown: boolean,
+	missing: GapFilmDto[],
+};
+
+export type GapEpisodeDto = {
+	season: number,
+	number: number,
+	title: string,
+	date: string | null,
+	airedSeason: number | null,
+	airedNumber: number | null,
+};
+
+export type GapFilmDto = {
+	title: string,
+	year: number,
+	tmdbId: string | null,
+	date: string | null,
+};
+
+export type GapShowDto = {
+	id: string,
+	title: string,
+	tmdbId: string | null,
+	seasons: number,
+	episodes: number,
+	coverageKnown: boolean,
+	missing: GapEpisodeDto[],
+};
 
 /**  What a video says about its HDR beyond the format names: see [`cv_domain::HdrDetails`]. */
 export type HdrDetailsDto = {
@@ -2417,7 +2501,7 @@ export type LibraryChipFieldDto = "watched" | "new" |
 /**  The label of the library folder the title lives on ("NAS 4K"). */
 "library_source" | 
 /**  The pipeline stage: `new`, `scraped` or `renamed`. */
-"stage" | "title" | "original_title" | "sort_title";
+"stage" | "title" | "original_title" | "sort_title" | "problems";
 
 /**  Why a library command did not answer. */
 export type LibraryCommandError = {
@@ -2468,6 +2552,11 @@ export type LibraryFacetDto = {
 	number2: number | null,
 };
 
+export type LibraryGapsDto = {
+	shows: GapShowDto[],
+	collections: GapCollectionDto[],
+};
+
 /**  Which library a listing shows. */
 export type LibraryKindDto = "movies" | "shows" | "collections";
 
@@ -2493,6 +2582,8 @@ export type LibraryQueryDto = {
 	filters: LibraryChipDto[],
 	/**  Chips from the full filter catalogue (`library_filter_catalogue`), also all required. */
 	facets?: LibraryFacetDto[],
+	/**  Each group is required. A title can match any condition in the group. */
+	groups?: LibraryFacetDto[][],
 	/**
 	 *  The preferred rating source (`imdb`, `tmdb`, ...). The "rating" column, the rating sort and
 	 *  the `rating` chip use it, falling back to the next available source for a title without
@@ -3059,6 +3150,8 @@ export type NfoNoteDto = {
 	code: string,
 	/**  The error text for `failed`, otherwise empty. */
 	detail: string,
+	/**  A review token for this file group when the NFO changed outside the app. */
+	revision: string | null,
 };
 
 /**  The NFO a movie would get from a rewrite. */
@@ -3084,6 +3177,8 @@ export type NfoScopeDto =
  *  seasons and episodes.
  */
 { kind: "selection"; ids: string[] } | 
+/**  Replace the reviewed file group only if the on-disk revision still matches. */
+{ kind: "reviewed"; id: string; revision: string } | 
 /**  Every movie, set and show. */
 { kind: "everything" };
 
@@ -3093,6 +3188,8 @@ export type NfoSyncDto =
 "in_sync" | 
 /**  The file is CineVault's but says something else. */
 "differs" | 
+/**  The NFO changed or was deleted outside CineVault. */
+"external_change" | 
 /**  There is no NFO file yet. */
 "missing" | 
 /**  A file with that name exists but is not CineVault's; a rewrite leaves it alone. */
@@ -3618,6 +3715,8 @@ export type RescanStartedDto = {
 /**  A resolution on offer. */
 export type ResolutionOptionDto = "keep_as_versions" | "skip" | "edit";
 
+export type RestoreScopeDto = "library" | "settings" | "profiles";
+
 /**  A removed row put back. */
 export type RestoredTitleDto = {
 	/**  The id the title had before it was removed. */
@@ -4094,6 +4193,44 @@ export type SourcePageDto = {
 
 /**  The stage of a title. */
 export type StageDto = "new" | "scraped" | "renamed";
+
+export type SubtitleAccountDto = {
+	key: string,
+	username: string,
+	password: string,
+};
+
+export type SubtitleResultDto = {
+	token: string,
+	title: string,
+	release: string,
+	matched: boolean,
+	forced: boolean,
+	sdh: boolean,
+	downloads: number,
+	name: string,
+	exists: boolean,
+};
+
+export type SubtitleSavedDto = {
+	name: string,
+	indexed: boolean,
+};
+
+export type SubtitleTargetDto = {
+	filename: string,
+	title: string,
+	season: number | null,
+	episode: number | null,
+	tracks: SubtitleTrackDto[],
+};
+
+export type SubtitleTrackDto = {
+	language: string,
+	external: boolean,
+	forced: boolean,
+	sdh: boolean,
+};
 
 /**  The library to preselect for a folder. */
 export type SuggestedKindDto = "movie" | "tv" | 

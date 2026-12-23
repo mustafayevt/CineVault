@@ -10,6 +10,10 @@ export function readStyle(name: string): string {
 }
 
 export interface DesignTokensJson {
+  palettes: Record<
+    "premiere" | "harbor" | "grove" | "iris",
+    Record<"dark" | "light", Record<string, string>>
+  >;
   color: { tokens: { name: string; value: { dark: string; light: string } }[] };
   shadow: { tokens: { name: string; value: { dark: string; light: string } }[] };
   type: {

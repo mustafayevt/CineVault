@@ -161,34 +161,9 @@ export function NumberControl({
   );
 }
 
-/** Whether text is a real calendar day written year-month-day. */
-function isIsoDate(text: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (match === null) return false;
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const probe = new Date(Date.UTC(year, month - 1, day));
-  return (
-    probe.getUTCFullYear() === year &&
-    probe.getUTCMonth() === month - 1 &&
-    probe.getUTCDate() === day
-  );
-}
-
-/**
- * A date, written year-month-day in a plain text field (no browser calendar glyph or locale mask).
- * What is typed is kept as typed; the value reaches the form once it is a real day, or empty.
- */
+/** Keep invalid partial dates in the draft so they cannot be silently dropped on Save. */
 export function DateControl({ fieldKey, label }: { fieldKey: string; label: string }) {
   const session = useSession();
-  const date = asDate(session.get(fieldKey));
-  const [text, setText] = useState(date);
-  const [synced, setSynced] = useState(date);
-  // A value set from outside (a reset, a fresh load) replaces what was typed.
-  if (date !== synced) {
-    setSynced(date);
-    setText(date);
-  }
-  const problem = text !== "" && !isIsoDate(text) ? t("edit.date.format") : undefined;
   return (
     <Field
       label={label}
@@ -198,14 +173,9 @@ export function DateControl({ fieldKey, label }: { fieldKey: string; label: stri
       spellCheck={false}
       placeholder="YYYY-MM-DD"
       icon={Calendar}
-      value={text}
-      error={problem ?? session.errors[fieldKey]}
-      onChange={(event) => {
-        const next = event.target.value;
-        setText(next);
-        if (next === "") session.set(fieldKey, value.date(null));
-        else if (isIsoDate(next)) session.set(fieldKey, value.date(next));
-      }}
+      value={asDate(session.get(fieldKey))}
+      error={session.errors[fieldKey]}
+      onChange={(event) => session.set(fieldKey, value.date(event.target.value || null))}
     />
   );
 }

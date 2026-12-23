@@ -136,6 +136,12 @@ describe("the Library table on smaller panes", () => {
     expect(useLibraryStore.getState().movies.hiddenColumns).toEqual(["added", "modified"]);
   });
 
+  it("fits two posters across on a small phone", async () => {
+    paneWidth(310);
+    renderLibrary();
+    expect(await screen.findByTestId("poster-scroll")).toHaveAttribute("data-columns", "2");
+  });
+
   it("on a phone is a list of title with its year, quality and stage, sorted from the menu", async () => {
     paneWidth(374);
     const { grid } = await toTable();

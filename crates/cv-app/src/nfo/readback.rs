@@ -19,6 +19,7 @@ use super::paths::{
     show_targets,
 };
 use super::report::{SkipReason, UnitReport, UnitStatus};
+use super::revision::Observed;
 use super::service::{Found, NfoService, Run, ShowScope, find_nfo, protect};
 
 /// Marks `item` as scraped by CineVault when its NFO was written by CineVault (the header
@@ -61,9 +62,31 @@ fn unit(item: ItemId, label: String, status: UnitStatus) -> UnitReport {
 }
 
 /// The text of the NFO of `targets`, or the report that explains why there is none.
-fn text_or_skip(targets: &NfoTargets, id: ItemId, label: &str) -> Result<String, Box<UnitReport>> {
+fn text_or_skip(
+    run: &Run,
+    targets: &NfoTargets,
+    id: ItemId,
+    label: &str,
+) -> Result<(String, Observed), Box<UnitReport>> {
+    // When two names exist, Read NFO must import the edited copy shown in preview.
+    // Do not silently accept an unchanged primary copy or a different fallback file.
+    let selected;
+    let targets = if !run.adopt_scrape
+        && targets.candidates.len() > 1
+        && let Some(path) = super::revision::Versions::inspect(&run.db, targets)
+            .map_err(|e| Box::new(UnitReport::failed(id, label, e.to_string())))?
+            .conflict()
+    {
+        selected = NfoTargets {
+            write: Vec::new(),
+            candidates: vec![path.to_owned()],
+        };
+        &selected
+    } else {
+        targets
+    };
     match find_nfo(targets) {
-        Found::Managed(text) => Ok(text),
+        Found::Managed(text, observed) => Ok((text, observed)),
         Found::NotManaged => Err(Box::new(UnitReport::skipped(
             id,
             label,
@@ -97,7 +120,7 @@ impl NfoService {
                 .push(UnitReport::skipped(id, label, SkipReason::NoFiles));
             return;
         };
-        let text = match text_or_skip(&targets, id, &label) {
+        let (text, observation) = match text_or_skip(run, &targets, id, &label) {
             Ok(text) => text,
             Err(report) => {
                 run.units.push(*report);
@@ -138,7 +161,7 @@ impl NfoService {
                 }
             }
         }
-        self.store(run, id, label, vec![(loaded, updated)]);
+        self.store(run, id, label, vec![(loaded, updated)], observation);
     }
 
     /// The collection a movie NFO's `<set>` names, created when the library has none. A movie
@@ -185,7 +208,7 @@ impl NfoService {
             ));
             return;
         };
-        let text = match text_or_skip(&targets, id, &label) {
+        let (text, observation) = match text_or_skip(run, &targets, id, &label) {
             Ok(text) => text,
             Err(report) => {
                 run.units.push(*report);
@@ -207,7 +230,7 @@ impl NfoService {
         let mut updated = loaded.clone();
         merge_set(&mut updated, &nfo);
         protect(&mut updated, &loaded, &locks);
-        self.store(run, id, label, vec![(loaded, updated)]);
+        self.store(run, id, label, vec![(loaded, updated)], observation);
     }
 
     pub(crate) fn read_show(&self, run: &mut Run, id: ItemId, scope: &ShowScope) {
@@ -250,6 +273,7 @@ impl NfoService {
         let show_folder = PathBuf::from(data.show.core.path.trim());
 
         let mut units: Vec<UnitReport> = Vec::new();
+        let mut observed = Vec::new();
 
         // The show NFO.
         if scope.show_nfo() {
@@ -259,15 +283,18 @@ impl NfoService {
                     show_title.clone(),
                     SkipReason::NoFiles,
                 )),
-                Some(targets) => match text_or_skip(&targets, id, &show_title) {
+                Some(targets) => match text_or_skip(run, &targets, id, &show_title) {
                     Err(report) => units.push(*report),
-                    Ok(text) => match read_show_nfo(&text).filter(cv_nfo::ShowNfo::is_valid) {
+                    Ok((text, observation)) => match read_show_nfo(&text)
+                        .filter(cv_nfo::ShowNfo::is_valid)
+                    {
                         None => units.push(UnitReport::skipped(
                             id,
                             show_title.clone(),
                             SkipReason::NotManaged,
                         )),
                         Some(nfo) => {
+                            observed.push((observation, vec![id]));
                             let before = data.show.clone();
                             merge_show(&mut data.show, &nfo);
                             protect(&mut data.show, &before, &locks);
@@ -307,7 +334,7 @@ impl NfoService {
             }
             let folder = season_folder(&show_folder, &data.seasons[index], &data.episodes, number);
             let targets = season_targets(&show_folder, number, folder.as_deref(), &run.settings);
-            let text = match text_or_skip(&targets, season_id, &label) {
+            let (text, observation) = match text_or_skip(run, &targets, season_id, &label) {
                 Ok(text) => text,
                 Err(report) => {
                     units.push(*report);
@@ -329,6 +356,8 @@ impl NfoService {
             protect(&mut data.show, &before.1, &locks);
             let changed = before != (season.clone(), data.show.clone());
             data.seasons[index] = season;
+            // The season file can also contribute to the show's season names.
+            observed.push((observation, vec![season_id, id]));
             units.push(unit(season_id, label, status(changed)));
         }
 
@@ -362,7 +391,7 @@ impl NfoService {
                 units.push(UnitReport::skipped(first_id, label, SkipReason::NoFiles));
                 continue;
             };
-            let text = match text_or_skip(&targets, first_id, &label) {
+            let (text, observation) = match text_or_skip(run, &targets, first_id, &label) {
                 Ok(text) => text,
                 Err(report) => {
                     units.push(*report);
@@ -389,6 +418,11 @@ impl NfoService {
                 protect(&mut data.episodes[index], &before, &locks);
                 changed |= before != data.episodes[index];
             }
+            let ids = indexes
+                .iter()
+                .filter_map(|&i| data.episodes[i].id)
+                .collect();
+            observed.push((observation, ids));
             units.push(unit(first_id, label, status(changed)));
         }
 
@@ -407,9 +441,9 @@ impl NfoService {
                 changes.push((before, after));
             }
         }
-        if let Err(e) = self.commit(run, changes) {
+        if let Err(e) = self.commit(run, changes, observed) {
             for unit in &mut units {
-                if unit.status == UnitStatus::Changed {
+                if matches!(unit.status, UnitStatus::Changed | UnitStatus::Unchanged) {
                     unit.status = UnitStatus::Failed {
                         message: e.to_string(),
                     };
@@ -420,10 +454,17 @@ impl NfoService {
     }
 
     /// Stores the changed items of one unit and reports it.
-    fn store(&self, run: &mut Run, id: ItemId, label: String, pairs: Vec<(Item, Item)>) {
+    fn store(
+        &self,
+        run: &mut Run,
+        id: ItemId,
+        label: String,
+        pairs: Vec<(Item, Item)>,
+        observed: Observed,
+    ) {
         let changed: Vec<(Item, Item)> = pairs.into_iter().filter(|(b, a)| b != a).collect();
         let was_changed = !changed.is_empty();
-        match self.commit(run, changed) {
+        match self.commit(run, changed, vec![(observed, vec![id])]) {
             Ok(()) => run.units.push(unit(id, label, status(was_changed))),
             Err(e) => run.units.push(UnitReport::failed(id, label, e.to_string())),
         }

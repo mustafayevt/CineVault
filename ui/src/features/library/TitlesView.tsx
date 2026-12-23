@@ -1,10 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { Button } from "../../components/Button";
 import { useListSelection } from "../../components/useListSelection";
+import { WorkspaceEmpty, WorkspaceError } from "../../components/Workspace";
 import { t } from "../../i18n/catalog";
 import { useFormat } from "../../i18n/useFormat";
 import { clearReloadScope, publishReloadScope } from "../mediainfo/reloadScope";
@@ -23,6 +24,7 @@ import { TitleContextMenu } from "./TitleContextMenu";
 import { useLibraryActions } from "./useLibraryActions";
 import type { TitleTarget } from "./useLibraryActions";
 import type { PaneFit } from "./usePaneFit";
+import { useLibraryReturn } from "./useLibraryReturn";
 import { useLibraryListing } from "./useLibraryListing";
 
 interface TitlesViewProps {
@@ -34,12 +36,15 @@ interface TitlesViewProps {
   fit?: PaneFit;
 }
 
+const isPending = (key: string) => key.startsWith("#");
+
 /**
  * The movies or TV shows of the Library: the filter row, the grid or the table over one listing,
  * the floating selection bar and the right-click menu, all on one selection. Filters, sort and
  * selection are kept when the view switches (spec library-browsing "Grid and table views").
  */
 export function TitlesView({ type, text, onClearText, fit = "wide" }: TitlesViewProps) {
+  const client = useQueryClient();
   const navigate = useNavigate();
   const format = useFormat();
   const kind = type === "movies" ? "movies" : "shows";
@@ -55,43 +60,33 @@ export function TitlesView({ type, text, onClearText, fit = "wide" }: TitlesView
   // The Needs fixing choices are catalogue chips of the same query, so they combine with every
   // other filter, the search and "All problems".
   const facets = useMemo(() => fixFacets(state.filters.fix), [state.filters.fix]);
+  const groups = state.filters.groups;
   const query = useMemo(
-    () => titleQuery(type, state.sort, baseChips, typed.text, ratingSource, facets),
-    [type, state.sort, baseChips, typed.text, ratingSource, facets],
+    () => ({
+      ...titleQuery(type, state.sort, baseChips, typed.text, ratingSource, facets),
+      ...(groups?.length ? { groups } : {}),
+    }),
+    [type, state.sort, baseChips, typed.text, ratingSource, facets, groups],
   );
   // The same titles without the Needs fixing choices: what the menu counts its entries in.
   const countsQuery = useMemo(
-    () => titleQuery(type, state.sort, baseChips, typed.text, ratingSource),
-    [type, state.sort, baseChips, typed.text, ratingSource],
+    () => ({
+      ...titleQuery(type, state.sort, baseChips, typed.text, ratingSource),
+      ...(groups?.length ? { groups } : {}),
+    }),
+    [type, state.sort, baseChips, typed.text, ratingSource, groups],
   );
-  const union = useMemo(
-    () =>
-      state.filters.problems === "all"
-        ? problemChips("all").map((chips) =>
-            titleQuery(
-              type,
-              state.sort,
-              [...baseChips, ...chips],
-              typed.text,
-              ratingSource,
-              facets,
-            ),
-          )
-        : null,
-    [state.filters.problems, type, state.sort, baseChips, typed.text, ratingSource, facets],
-  );
-  // One problem filter is a chip of the one query; "All problems" is the union of the three.
   const single = useMemo(() => {
-    if (state.filters.problems === "any" || state.filters.problems === "all") return query;
-    const [chips] = problemChips(state.filters.problems);
-    return { ...query, filters: [...query.filters, ...(chips ?? [])] };
+    const chips = problemChips(state.filters.problems);
+    return chips.length ? { ...query, filters: [...query.filters, ...chips] } : query;
   }, [query, state.filters.problems]);
 
-  const listing = useListingWithoutHidden(useLibraryListing(single, union));
+  const listing = useListingWithoutHidden(useLibraryListing(single));
   const keys = listing.keys;
 
   const open = useCallback(
     (id: string) => {
+      if (isPending(id)) return;
       if (type === "movies") void navigate({ to: "/movies/$movieId", params: { movieId: id } });
       else void navigate({ to: "/tv/$showId", params: { showId: id } });
     },
@@ -101,37 +96,54 @@ export function TitlesView({ type, text, onClearText, fit = "wide" }: TitlesView
   const [gridColumns, setGridColumns] = useState(1);
   const selection = useListSelection({
     keys,
+    placeholders: { scope: hashKey([single, listing.total]), isPending },
     onOpen: open,
     columns: state.view === "grid" ? gridColumns : 1,
   });
 
+  useLibraryReturn(type, hashKey([single]), listing, selection);
+
+  // Keep a pending Ctrl+A or Shift range intact, but never pass a slot or a partial
+  // selection to a command, including the toolbar's independent Reload media info.
+  const selected = useMemo(() => [...selection.selected], [selection.selected]);
+  const failed = listing.error !== null;
+  const waiting = failed || selected.some(isPending);
   const targets = useMemo<TitleTarget[]>(
     () =>
-      [...selection.selected].map((id) => {
-        const known = listing.seen.get(id);
-        return {
-          id,
-          kind: type === "movies" ? "movie" : "show",
-          title: known?.title ?? "",
-          folder: known?.folder ?? "",
-          filesMissing: known?.filesMissing ?? false,
-          copies: known?.copies ?? 0,
-        };
-      }),
-    [selection.selected, listing.seen, type],
+      waiting
+        ? []
+        : selected.map((id) => {
+            const known = listing.seen.get(id);
+            return {
+              id,
+              kind: type === "movies" ? "movie" : "show",
+              title: known?.title ?? "",
+              folder: known?.folder ?? "",
+              filesMissing: known?.filesMissing ?? false,
+              copies: known?.copies ?? 0,
+            };
+          }),
+    [waiting, selected, listing.seen, type],
   );
-  const actions = useLibraryActions(targets);
+  const actions = useLibraryActions(targets, waiting);
 
   // The toolbar's Reload media info button acts on the selection, or on this whole list.
-  const selectedIds = useMemo(() => [...selection.selected], [selection.selected]);
   useEffect(() => {
-    publishReloadScope({ type, selected: selectedIds, all: keys });
-  }, [type, selectedIds, keys]);
+    publishReloadScope({
+      type,
+      selected: waiting ? [] : selected,
+      all: failed || keys.some(isPending) ? [] : keys,
+    });
+  }, [type, waiting, selected, keys, failed]);
   useEffect(() => clearReloadScope, []);
 
   const fixing = state.filters.fix.length > 0;
   const filtered =
-    baseChips.length > 0 || typed.text !== "" || state.filters.problems !== "any" || fixing;
+    !!groups?.length ||
+    baseChips.length > 0 ||
+    typed.text !== "" ||
+    state.filters.problems !== "any" ||
+    fixing;
   const everything = useQuery({
     queryKey: ["library", "size-total", kind] as const,
     queryFn: () => currentLibraryBackend().sizeTotal?.(kind) ?? Promise.resolve(null),
@@ -175,21 +187,23 @@ export function TitlesView({ type, text, onClearText, fit = "wide" }: TitlesView
   );
 
   const empty: ReactNode = fixing ? (
-    <div className="flex flex-col items-start gap-2 py-8" data-testid="nothing-to-fix">
-      <p className="m-0 text-(length:--fs-14) font-(weight:--fw-600) text-text">
-        {t("library.fix.emptyTitle")}
-      </p>
-      <p className="m-0 text-text-2">{t("library.fix.emptyBody")}</p>
-      <Button variant="default" onClick={() => setFilters(type, { fix: [] })}>
-        {t("library.fix.emptyReset")}
-      </Button>
+    <div data-testid="nothing-to-fix">
+      <WorkspaceEmpty
+        inline
+        heading={t("library.fix.emptyTitle")}
+        description={t("library.fix.emptyBody")}
+      >
+        <Button variant="default" onClick={() => setFilters(type, { fix: [] })}>
+          {t("library.fix.emptyReset")}
+        </Button>
+      </WorkspaceEmpty>
     </div>
   ) : filtered ? (
-    <div className="flex flex-col items-start gap-2 py-8">
-      <p className="m-0 text-(length:--fs-14) font-(weight:--fw-600) text-text">
-        {t("library.filtered.title")}
-      </p>
-      <p className="m-0 text-text-2">{t("library.filtered.body")}</p>
+    <WorkspaceEmpty
+      inline
+      heading={t("library.filtered.title")}
+      description={t("library.filtered.body")}
+    >
       <Button
         variant="default"
         onClick={() => {
@@ -199,17 +213,13 @@ export function TitlesView({ type, text, onClearText, fit = "wide" }: TitlesView
       >
         {t("library.filtered.reset")}
       </Button>
-    </div>
+    </WorkspaceEmpty>
   ) : (
-    <div className="flex flex-col items-start gap-2 py-8">
-      <p className="m-0 text-(length:--fs-14) font-(weight:--fw-600) text-text">
-        {t("library.empty.title")}
-      </p>
-      <p className="m-0 text-text-2">{t("library.empty.body")}</p>
+    <WorkspaceEmpty inline heading={t("library.empty.title")} description={t("library.empty.body")}>
       <Button variant="default" onClick={() => void navigate({ to: "/settings" })}>
         {t("library.empty.action")}
       </Button>
-    </div>
+    </WorkspaceEmpty>
   );
 
   const menu = <TitleContextMenu actions={actions} />;
@@ -227,7 +237,13 @@ export function TitlesView({ type, text, onClearText, fit = "wide" }: TitlesView
         onClearText={onClearText}
         footer={footer}
       />
-      {state.view === "grid" ? (
+      {listing.error !== null ? (
+        <WorkspaceError
+          message={t("library.list.failed", { reason: listing.error.message })}
+          retry={t("library.list.retry")}
+          onRetry={() => void client.invalidateQueries({ queryKey: ["library"] })}
+        />
+      ) : state.view === "grid" ? (
         <PosterGrid
           type={type}
           listing={listing}
@@ -257,7 +273,7 @@ export function TitlesView({ type, text, onClearText, fit = "wide" }: TitlesView
       )}
       <LibrarySelectionBar
         actions={actions}
-        count={selection.count}
+        count={failed ? 0 : selection.count}
         size={selectedBytes}
         onClear={selection.clear}
         promoteRemove={state.filters.problems === "missing"}
