@@ -10,7 +10,16 @@ else
   status=$?
 fi
 # Escape workflow command data so paths and multiline messages stay literal.
-detail=$(tail -n 48 "$log" | cut -c1-300 | sed -E $'s/\033\\[[0-9;]*m//g')
+# With --no-fail-fast the last lines are often successful doctests. Prefer
+# the failing tests and their assertion messages, including any binding diff.
+excerpt() {
+  if grep -q 'panicked at' "$log"; then
+    grep -A 38 'panicked at' "$log" | sed -n '1,60p'
+  else
+    tail -n 48 "$log"
+  fi
+}
+detail=$(excerpt | cut -c1-500 | sed -E $'s/\033\\[[0-9;]*m//g')
 detail=${detail//'%'/'%25'}
 detail=${detail//$'\r'/'%0D'}
 detail=${detail//$'\n'/'%0A'}
