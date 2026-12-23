@@ -73,16 +73,16 @@ jobs:
 
       - name: UI build
         working-directory: ui
-        run: bun run build
+        run: bash ../scripts/ci-diagnostics.sh bun run build
 
       - name: Rust format
         run: cargo fmt --all --check
 
       - name: Rust clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: bash scripts/ci-diagnostics.sh cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Rust test
-        run: cargo test --workspace --no-fail-fast
+        run: bash scripts/ci-diagnostics.sh cargo test --workspace --no-fail-fast
 
       - name: Compatibility fixtures
         run: cargo test -p cv-compat
