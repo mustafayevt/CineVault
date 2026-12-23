@@ -9,3 +9,7 @@ The Torrents page SHALL allow a user to inspect known missing episodes covered b
 #### Scenario: Unknown range
 - **WHEN** a release has no identified episode span
 - **THEN** the table makes no claim about which episodes it adds
+
+#### Scenario: Incomplete provider coverage
+- **WHEN** a show has a local episode and no provider episode list
+- **THEN** the episode counts as held but cannot by itself complete a season in the Wishlist

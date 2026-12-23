@@ -871,8 +871,8 @@ pub struct MoveEngine<'a> {
     fs: &'a dyn MoveFs,
     journal: &'a mut dyn JournalStore,
     control: Option<Arc<MoveControl>>,
-    /// The data source roots, to find the trash folder of the destination for an undo.
-    roots: Vec<PathBuf>,
+    /// The data source roots bound recovery path checks and locate the trash for undo.
+    roots: Option<Vec<PathBuf>>,
     bytes_done: u64,
     bytes_total: u64,
     done_titles: usize,
@@ -896,7 +896,7 @@ impl<'a> MoveEngine<'a> {
             fs,
             journal,
             control: None,
-            roots: Vec::new(),
+            roots: None,
             bytes_done: 0,
             bytes_total: 0,
             done_titles: 0,
@@ -924,10 +924,10 @@ impl<'a> MoveEngine<'a> {
         self
     }
 
-    /// The roots of the data sources (needed by undo, to find the destination's trash folder).
+    /// The roots of the data sources used for recovery and undo.
     #[must_use]
     pub fn with_roots(mut self, roots: Vec<PathBuf>) -> Self {
-        self.roots = roots;
+        self.roots = Some(roots);
         self
     }
 
@@ -1391,7 +1391,10 @@ impl<'a> MoveEngine<'a> {
                 .and_then(|id| titles.get(id))
                 .cloned()
                 .unwrap_or_default();
-            let outcome = if item.across() {
+            let outcome = if let Err(reason) = self.validate_recovery_paths(item) {
+                self.mark_stopped(item, &reason)?;
+                JobOutcome::Stopped(reason)
+            } else if item.across() {
                 self.drive(item, None, true, progress)?
             } else {
                 self.rename_item(item, progress)?
@@ -1483,10 +1486,6 @@ impl<'a> MoveEngine<'a> {
         );
         let stage = stage_dir(&to, &commit.entry.batch_id, rows.item.as_deref());
 
-        if reverify {
-            self.validate_recovery_paths(rows, &from, &to, &stage)
-                .map_err(Fail::Stop)?;
-        }
         if !rows.committed() {
             // A run that stopped after the staging folder became the destination must not make
             // a new, empty staging folder next to it.
@@ -2011,19 +2010,36 @@ impl<'a> MoveEngine<'a> {
     /// A stopped move can outlive its folder tree. A linked directory can redirect an
     /// append, trash operation or rollback into an unrelated title. Check every path the
     /// journal will use, including the temporary filename, before doing any work.
-    fn validate_recovery_paths(
-        &self,
-        rows: &ItemRows,
-        from: &Path,
-        to: &Path,
-        stage: &Path,
-    ) -> Result<(), String> {
+    fn validate_recovery_paths(&self, rows: &ItemRows) -> Result<(), String> {
+        let commit = rows.commit.as_ref().ok_or("The move has no folder step")?;
+        let from = Path::new(&commit.entry.from);
+        let to = Path::new(&commit.entry.to);
+        let stage = stage_dir(to, &commit.entry.batch_id, rows.item.as_deref());
+        let recovery_root = |path: &Path| {
+            // Standalone callers may omit roots. An explicitly supplied list, even
+            // an empty one, must still cover every location in the journal.
+            if self.roots.is_none() {
+                return Ok(path.to_path_buf());
+            }
+            self.root_of(path).filter(|root| root != path).ok_or_else(|| {
+                format!(
+                    "{} must be inside a configured library folder. Restore the original library folder before continuing.",
+                    path.display()
+                )
+            })
+        };
         let mut checked = BTreeSet::new();
         let mut check = |base: &Path, path: &Path| -> Result<(), String> {
             let mut current = base.to_path_buf();
             let relative = path
                 .strip_prefix(base)
                 .map_err(|_| format!("{} is outside the move folder", path.display()))?;
+            if relative
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+            {
+                return Err(format!("{} is outside the move folder", path.display()));
+            }
             let paths = std::iter::once(base.to_owned()).chain(relative.iter().map(|component| {
                 current.push(component);
                 current.clone()
@@ -2045,8 +2061,12 @@ impl<'a> MoveEngine<'a> {
             }
             Ok(())
         };
-        check(from, from)?;
-        check(to, to)?;
+        // Metadata follows links in every component except the last. Start at each
+        // configured root so we check the entire route to the title and its sibling
+        // staging folder without rejecting system links above the root (e.g. /tmp).
+        for folder in [from, to] {
+            check(&recovery_root(folder)?, folder)?;
+        }
         for step in &rows.copies {
             let src = Path::new(&step.entry.from);
             let staged = Path::new(&step.entry.to);
@@ -2065,15 +2085,13 @@ impl<'a> MoveEngine<'a> {
                 ));
             }
             check(from, src)?;
-            check(stage, staged)?;
-            check(stage, &part_of(staged))?;
+            check(&stage, staged)?;
+            check(&stage, &part_of(staged))?;
             check(to, &to.join(rel))?;
         }
         for step in &rows.trashes {
             let target = Path::new(&step.entry.to);
-            if let Some(root) = self.root_of(target) {
-                check(&root, target)?;
-            }
+            check(&recovery_root(target)?, target)?;
         }
         Ok(())
     }
@@ -2448,11 +2466,17 @@ impl<'a> MoveEngine<'a> {
     }
 
     fn root_of(&self, path: &Path) -> Option<PathBuf> {
-        self.roots
-            .iter()
-            .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.components().count())
-            .cloned()
+        let roots = self.roots.as_ref()?;
+        // Use the nearest matching ancestor with the journal's casing and without
+        // a trailing separator, which could make metadata follow a linked root.
+        path.ancestors()
+            .find(|dir| {
+                roots.iter().any(|root| {
+                    *dir == root
+                        || (!cv_fs::paths::CASE_SENSITIVE && cv_fs::paths::same_path(dir, root))
+                })
+            })
+            .map(Path::to_path_buf)
     }
 
     // ---- control and progress ----------------------------------------------------------------
@@ -2677,7 +2701,7 @@ impl MoveEngine<'_> {
         );
         let stage = stage_dir(&to, &commit.entry.batch_id, item.item.as_deref());
 
-        if let Err(why) = self.validate_recovery_paths(item, &from, &to, &stage) {
+        if let Err(why) = self.validate_recovery_paths(item) {
             report.status = TakeBackStatus::Failed(why);
             return Ok(report);
         }

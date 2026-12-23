@@ -714,9 +714,7 @@ impl TorrentService {
                 else {
                     return Ok(Holding::default());
                 };
-                let held = show.held.iter().any(|(s, _)| *s == season);
-                let missing = show.missing.iter().any(|(s, _)| *s == season);
-                if !held || missing {
+                if !show.has_aired_season(season) {
                     return Ok(Holding::default());
                 }
                 Scope::Season(season)

@@ -1635,3 +1635,33 @@ fn an_observed_nfo_stays_protected_after_moving_its_folder_and_back() {
         assert_eq!(read(&to.join("Heat (1995).nfo")), external);
     }
 }
+
+#[test]
+fn remapping_a_source_protects_the_edited_nfo_at_its_new_location() {
+    use cv_db::repo::data_sources::{insert_source, remap_source};
+    use cv_domain::SourceKind;
+
+    let lab = Lab::new();
+    let (id, dir) = lab.movie("Heat", 1995);
+    let root = dir.parent().unwrap();
+    let moved = root.with_file_name("New Movies");
+    let mut item = lab.item(id);
+    item.core.data_source = root.to_string_lossy().into_owned();
+    lab.save(item);
+    let settings = NfoSettings::default();
+    lab.service.rewrite(&only(id), &settings).unwrap();
+    fs::rename(root, &moved).unwrap();
+    let nfo = moved.join(dir.file_name().unwrap()).join("Heat (1995).nfo");
+    let old = root.to_string_lossy().into_owned();
+    lab.db
+        .write(move |tx| {
+            let source = insert_source(tx, SourceKind::Movie, &old)?;
+            remap_source(tx, source.id, &moved.to_string_lossy())
+        })
+        .unwrap()
+        .unwrap();
+    let external = "<movie><title>External edit</title></movie>";
+    fs::write(&nfo, external).unwrap();
+    conflict_revision(&lab.service.rewrite(&only(id), &settings).unwrap());
+    assert_eq!(read(&nfo), external);
+}

@@ -432,6 +432,11 @@ fn restore_only_profiles_keeps_the_library_and_host_settings() {
                 values: [
                     "renamer.profiles",
                     "appearance.theme",
+                    "general.language",
+                    "general.locale",
+                    "subtitles.language",
+                    "subtitles.forced",
+                    "subtitles.sdh",
                     "player.path",
                     "providers.api-key",
                     "metadata.nfo-collection-folder",
@@ -451,7 +456,7 @@ fn restore_only_profiles_keeps_the_library_and_host_settings() {
     .unwrap();
     drop(db);
     let report = recovery.verify(&name).unwrap();
-    assert_eq!(report.settings, Some(2));
+    assert_eq!(report.settings, Some(7));
     save("second");
     let selection = recovery::Selection {
         name,
@@ -462,6 +467,15 @@ fn restore_only_profiles_keeps_the_library_and_host_settings() {
     let saved = settings.load::<AppSettings>().settings.values;
     assert_eq!(saved["renamer.profiles"], "first");
     assert_eq!(saved["appearance.theme"], "second");
+    for key in [
+        "general.language",
+        "general.locale",
+        "subtitles.language",
+        "subtitles.forced",
+        "subtitles.sdh",
+    ] {
+        assert_eq!(saved[key], "second");
+    }
     recovery
         .restore(
             &owner,
@@ -473,6 +487,15 @@ fn restore_only_profiles_keeps_the_library_and_host_settings() {
         .unwrap();
     let saved = settings.load::<AppSettings>().settings.values;
     assert_eq!(saved["appearance.theme"], "first");
+    for key in [
+        "general.language",
+        "general.locale",
+        "subtitles.language",
+        "subtitles.forced",
+        "subtitles.sdh",
+    ] {
+        assert_eq!(saved[key], "first");
+    }
     assert_eq!(saved["player.path"], "second");
     assert_eq!(saved["providers.api-key"], "second");
     assert_eq!(saved["metadata.nfo-collection-folder"], "second");

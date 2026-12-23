@@ -8,6 +8,10 @@ After a successful read or rewrite CineVault SHALL remember the content of the N
 - **WHEN** CineVault renames or moves an observed NFO or its containing folder, or undoes that move
 - **THEN** a rewrite at the new location still detects external changes and leaves unrelated observations alone
 
+#### Scenario: A drive changes location
+- **WHEN** a user remaps a source and another editor changes a previously observed NFO at the new path
+- **THEN** the next rewrite reports a conflict and keeps the edit, including when the old and new paths use different separators
+
 #### Scenario: Another program edits a sidecar
 - **WHEN** a movie NFO was written, a user edits it outside CineVault and a scrape or manual rewrite runs
 - **THEN** the edited file is preserved and preview and the rewrite report identify the external change

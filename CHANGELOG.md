@@ -34,6 +34,10 @@ What changed in each version of CineVault, newest first, in plain words. The app
 
 ### Fixed
 
+- If titles change places while the library is loading, Retry refreshes the list before a selection can act on the wrong title.
+- Remapping a drive keeps protection for NFO files edited by another program. Interrupted moves check for redirected folders before resuming or rolling back.
+- Restoring portable settings includes interface language, regional formats and subtitle preferences.
+- Wishlist waits for an episode list before treating a partially scanned season as complete.
 - Opening a Settings link now keeps the requested section visible as content loads. Choosing a section moves keyboard focus there. Use the arrow keys to move between actions on a title or selection toolbar.
 - The comparison before a metadata change wraps file and folder warnings on small screens. Episode searches in Torrents show the selected season and episode separately from missing episodes.
 - Torrents recognizes episodes already in a show, including videos whose technical details are still loading.

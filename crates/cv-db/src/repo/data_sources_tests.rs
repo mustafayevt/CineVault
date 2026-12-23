@@ -453,3 +453,38 @@ fn a_changed_source_gets_a_new_label_when_the_other_library_has_its_label() {
         .unwrap();
     assert_eq!(moved.label, "Media (D:)");
 }
+
+#[test]
+fn remap_moves_normalized_nfo_observations_and_preserves_collisions() {
+    use super::nfo_revision::{get, set};
+    use cv_fs::paths::key;
+
+    let conn = memory_db();
+    let source = insert_source(&conn, SourceKind::Movie, r"F:\M_v%").unwrap();
+    let path = |s: &str| key(s.as_ref());
+    let one = path(r"F:\M_v%\Alien\Alien.nfo");
+    let old = path(r"F:\M_v%\Heat.nfo");
+    let new = path("/Nas/Films/Heat.nfo");
+    let other = path(r"F:\M_v%2\Heat.nfo");
+    for (k, digest) in [
+        (&one, "first"),
+        (&old, "old"),
+        (&new, "new"),
+        (&other, "other"),
+    ] {
+        set(&conn, k, Some(digest)).unwrap();
+    }
+    remap_source(&conn, source.id, "/Nas/Films/")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        get(&conn, &path("/Nas/Films/Alien/Alien.nfo"))
+            .unwrap()
+            .as_deref(),
+        Some("first")
+    );
+    assert_eq!(get(&conn, &one).unwrap(), None);
+    for (k, digest) in [(&old, "old"), (&new, "new"), (&other, "other")] {
+        assert_eq!(get(&conn, k).unwrap().as_deref(), Some(digest));
+    }
+}

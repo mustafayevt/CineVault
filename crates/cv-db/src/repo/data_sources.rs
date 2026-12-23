@@ -417,6 +417,7 @@ pub fn remap_source(conn: &Connection, id: i64, new_path: &str) -> DbResult<Opti
     )?;
     let to = repoint(conn, "rename_journal", "to_path", None, &rewrite, old_root)?;
 
+    super::nfo_revision::repoint_folder(conn, old_root, new_path)?;
     let fingerprints = repoint(
         conn,
         "fingerprint",

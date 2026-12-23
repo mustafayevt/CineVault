@@ -1280,6 +1280,102 @@ fn verify_flushed_part_rollback(replace: bool) {
 }
 
 #[test]
+fn recovery_stops_if_the_destination_is_no_longer_configured() {
+    let lab = Lab::new();
+    let heat = lab.movie(&lab.movies, "Heat (1995)");
+    let disk = FaultFs::new(Faults {
+        kill_at_part_rename: Some(2),
+        ..Faults::default()
+    });
+    lab.killed(heat, &disk);
+    let batch = lab.only_unfinished(&disk);
+    let old = files(Path::new(&lab.movies.path));
+    let new = files(Path::new(&lab.archive.path));
+    let mut journal = DbJournal::new(Arc::clone(&lab.db));
+    for roots in [vec![PathBuf::from(&lab.movies.path)], vec![]] {
+        let mut engine = MoveEngine::new(&StdMoveFs, &mut journal).with_roots(roots);
+        let result = engine
+            .resume(&batch, &Default::default(), &mut no_progress())
+            .unwrap();
+        assert!(matches!(&result[0].1, JobOutcome::Stopped(why) if why.contains("configured")));
+        let rollback = engine.roll_back(&batch).unwrap();
+        assert!(
+            matches!(&rollback[0].status, TakeBackStatus::Failed(why) if why.contains("configured"))
+        );
+        assert_eq!(files(Path::new(&lab.movies.path)), old);
+        assert_eq!(files(Path::new(&lab.archive.path)), new);
+    }
+}
+
+#[test]
+fn recovery_rejects_a_link_above_the_title_or_staging_folder() {
+    for replace_source in [true, false] {
+        let lab = Lab::new();
+        let heat = lab.movie(&lab.movies, "Drama/1995/Heat");
+        let disk = FaultFs::new(Faults {
+            kill_at_part_rename: Some(2),
+            ..Faults::default()
+        });
+        lab.killed(heat, &disk);
+        let batch = lab.only_unfinished(&disk);
+        let old = Path::new(&lab.movies.path).join("Drama");
+        let new = Path::new(&lab.archive.path).join("Drama");
+        let replaced = if replace_source { &old } else { &new };
+        let elsewhere = lab.dir.path().join("elsewhere");
+        fs::rename(replaced, &elsewhere).unwrap();
+        if !folder_link(&elsewhere, replaced) {
+            return;
+        }
+        let originals = files(&old);
+        let staged = files(&new);
+        let recovery = lab.recovery_on(&disk);
+        let result = recovery.resume(&batch, None, &mut no_progress()).unwrap();
+        assert!(result.stopped.is_some_and(|why| why.contains("link")));
+        let rollback = recovery.roll_back(&batch).unwrap();
+        assert!(rollback.problems.iter().any(|why| why.contains("link")));
+        assert_eq!(files(&old), originals);
+        assert_eq!(files(&new), staged);
+        assert_eq!(lab.only_unfinished(&disk), batch);
+    }
+}
+
+#[test]
+fn same_volume_recovery_rejects_a_link_above_the_title() {
+    let lab = Lab::new();
+    let heat = lab.movie(&lab.movies, "Drama/1995/Heat");
+    let batch = crate::library_ops::move_engine::new_move_batch_id();
+    let from = Path::new(&lab.movies.path).join("Drama/1995/Heat");
+    let to = Path::new(&lab.archive.path).join("Drama/1995/Heat");
+    DbJournal::new(Arc::clone(&lab.db))
+        .begin(&JournalEntry {
+            batch_id: batch.clone(),
+            seq: 1,
+            item_id: Some(heat.0.to_string()),
+            op: JournalOp::Move,
+            from: from.to_string_lossy().into_owned(),
+            to: to.to_string_lossy().into_owned(),
+            is_dir: true,
+            created_parents: Some(2),
+        })
+        .unwrap();
+    let replaced = Path::new(&lab.movies.path).join("Drama");
+    let elsewhere = lab.dir.path().join("elsewhere");
+    fs::rename(&replaced, &elsewhere).unwrap();
+    if !folder_link(&elsewhere, &replaced) {
+        return;
+    }
+    let before = files(&elsewhere);
+    let recovery = RecoveryService::new(Arc::clone(&lab.db));
+    let result = recovery.resume(&batch, None, &mut no_progress()).unwrap();
+    assert!(result.stopped.is_some_and(|why| why.contains("link")));
+    let rollback = recovery.roll_back(&batch).unwrap();
+    assert!(rollback.problems.iter().any(|why| why.contains("link")));
+    assert_eq!(files(&elsewhere), before);
+    assert!(!to.exists());
+    assert_eq!(lab.item(heat).core.data_source, lab.movies.path);
+}
+
+#[test]
 fn recovery_rejects_a_link_substituted_for_the_staging_folder() {
     let lab = Lab::new();
     let heat = lab.big_movie(&lab.movies, "Heat (1995)");

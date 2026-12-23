@@ -416,6 +416,8 @@ fn portable(key: &str) -> bool {
                 | "appearance.palette"
                 | "appearance.theme"
                 | "appearance.zoom"
+                | "general.language"
+                | "general.locale"
                 | "metadata.artwork-names"
                 | "metadata.collection-name-replacement"
                 | "metadata.country"
@@ -454,6 +456,9 @@ fn portable(key: &str) -> bool {
         || matches!(
             key,
             "subtitles.language-style"
+                | "subtitles.language"
+                | "subtitles.forced"
+                | "subtitles.sdh"
                 | "tv.episode-order"
                 | "movies.collections.auto-group"
                 | "providers.language"

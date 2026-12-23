@@ -125,10 +125,20 @@ pub enum LibraryHolding {
 /// The episodes of a show the library holds and misses, as `(season, episode)` in aired order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShowHolding {
+    /// An empty missing list only means complete after a provider list was available.
+    pub coverage_known: bool,
     /// The episodes that have a video.
     pub held: Vec<(u16, u16)>,
     /// The aired episodes the provider lists that have no video in the library.
     pub missing: Vec<(u16, u16)>,
+}
+
+impl ShowHolding {
+    pub(super) fn has_aired_season(&self, season: u16) -> bool {
+        self.coverage_known
+            && self.held.iter().any(|(s, _)| *s == season)
+            && !self.missing.iter().any(|(s, _)| *s == season)
+    }
 }
 
 /// A movie's copy as the header names it: "2160p · DV · HEVC · TrueHD Atmos 7.1 · Remux · 58 GB".
@@ -321,14 +331,18 @@ pub(super) fn holding_of(
             let copies = movie_copies(db, tmdb_id)?;
             Ok((!copies.is_empty()).then_some(LibraryHolding::Movie(copies)))
         }
-        ItemDetail::Show(_) => {
+        ItemDetail::Show(fields) => {
             let mut held: Vec<(u16, u16)> = held_episodes(db, link.item)?
                 .into_iter()
                 .map(|(season, episode, _)| (season, episode))
                 .collect();
             held.dedup();
             let missing = missing_of(&item, &held, today());
-            Ok(Some(LibraryHolding::Show(ShowHolding { held, missing })))
+            Ok(Some(LibraryHolding::Show(ShowHolding {
+                coverage_known: fields.episode_list_fetched || !fields.missing_episodes.is_empty(),
+                held,
+                missing,
+            })))
         }
         _ => Ok(None),
     }
@@ -489,6 +503,55 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_scan_cannot_complete_a_wishlist_season_without_a_provider_list() {
+        use cv_db::repo::{insert_item, update_item};
+        use cv_domain::EpisodeNumber;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().join("library.db")).unwrap();
+        let id = db
+            .write(|conn| {
+                let mut show = Item::show("Series");
+                show.core.ids.set("tmdb", "42");
+                let id = insert_item(conn, &show)?;
+                let mut episode = Item::episode(id, "Pilot");
+                if let ItemDetail::Episode(fields) = &mut episode.detail {
+                    fields.numbers.set(EpisodeNumber::aired(2, 1));
+                }
+                episode.core.media_files.push(MediaFile::new(
+                    MediaFileType::Video,
+                    "d",
+                    "S02E01.mkv",
+                ));
+                insert_item(conn, &episode)?;
+                Ok(id)
+            })
+            .unwrap();
+        let link = LibraryLink {
+            item: id,
+            name: "Series".into(),
+        };
+        let holding = || {
+            let Some(LibraryHolding::Show(show)) = holding_of(&db, &link, 42).unwrap() else {
+                panic!("expected a show");
+            };
+            show
+        };
+        assert_eq!(holding().held, [(2, 1)]);
+        assert!(!holding().has_aired_season(2));
+        db.write(move |conn| {
+            let mut item = get_item(conn, id)?.unwrap();
+            if let ItemDetail::Show(fields) = &mut item.detail {
+                fields.episode_list_fetched = true;
+            }
+            update_item(conn, &item)
+        })
+        .unwrap();
+        assert!(holding().has_aired_season(2));
+        assert!(!holding().has_aired_season(1));
+    }
+
+    #[test]
     fn direct_episode_children_are_held_and_compared_in_aired_order() {
         use cv_db::repo::insert_item;
         use cv_domain::EpisodeNumber;
@@ -541,6 +604,7 @@ mod tests {
         assert_eq!(
             holding_of(&db, &link, 42).unwrap(),
             Some(LibraryHolding::Show(ShowHolding {
+                coverage_known: true,
                 held: vec![(1, 2), (1, 4)],
                 missing: vec![(1, 3)]
             }))

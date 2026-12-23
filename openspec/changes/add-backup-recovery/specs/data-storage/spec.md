@@ -15,6 +15,10 @@ CineVault SHALL check selected snapshots on an isolated copy before restoring an
 - **WHEN** an owner restores the portable settings in a manual copy
 - **THEN** CineVault keeps the current library and machine-specific settings, including executable paths, and restores only the supported preferences.
 
+#### Scenario: Restore language preferences
+- **WHEN** an owner restores portable preferences
+- **THEN** the interface language, regional format, subtitle language, forced dialogue and hearing-impaired preferences follow the copy while provider credentials stay on the host
+
 ### Requirement: Backup policy and portability
 The owner SHALL be able to select the frequency and retention of daily copies and a private host destination. A manual backup SHALL be independently portable and support optional encryption for transfer.
 

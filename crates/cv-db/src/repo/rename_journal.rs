@@ -451,14 +451,7 @@ pub fn repoint_folder(conn: &Connection, from: &str, to: &str) -> DbResult<u64> 
             params![new, old_len, old],
         )?;
     }
-    // The keys are binary and always use '/'. The next character after '/' is '0',
-    // so this indexed range includes exactly the descendants, even with SQL wildcards
-    // in the folder name. As for a file move, preserve an existing destination version.
-    conn.execute(
-        "UPDATE OR IGNORE nfo_revision SET path = ?2 || substr(path, length(?1) + 1)
-         WHERE path >= ?1 || '/' AND path < ?1 || '0'",
-        params![key(old.as_ref()), key(new.as_ref())],
-    )?;
+    super::nfo_revision::repoint_folder(conn, old, new)?;
     reassign_data_sources(conn, new)?;
     Ok(u64::try_from(changed).unwrap_or(u64::MAX))
 }

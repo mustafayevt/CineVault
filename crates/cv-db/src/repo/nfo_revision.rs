@@ -20,6 +20,23 @@ pub fn set(conn: &Connection, path: &str, digest: Option<&str>) -> DbResult<()> 
     Ok(())
 }
 
+/// Keep external-edit protection when a drive is remapped or a title folder moves.
+pub(super) fn repoint_folder(conn: &Connection, from: &str, to: &str) -> DbResult<()> {
+    use cv_fs::paths::key;
+
+    let old = key(from.trim_end_matches(['\\', '/']).as_ref());
+    let new = key(to.trim_end_matches(['\\', '/']).as_ref());
+    // The keys are binary and always use '/'. The next character after '/' is '0',
+    // so this indexed range includes exactly the descendants, even with SQL wildcards
+    // in the folder name. As for a file move, preserve an existing destination version.
+    conn.execute(
+        "UPDATE OR IGNORE nfo_revision SET path = ?2 || substr(path, length(?1) + 1)
+         WHERE path >= ?1 || '/' AND path < ?1 || '0'",
+        params![old, new],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
