@@ -26,7 +26,7 @@ import { t } from "../../i18n/catalog";
 import type { MessageKey } from "../../i18n/catalog";
 import { cx } from "../../lib/cx";
 import { selectSidebarCollapsed, useShellStore } from "../../stores/shell";
-import { PinnedViews } from "../library/SavedViews";
+import { PinnedViews } from "../library/SavedViewsMenu";
 import type { Platform } from "./platform";
 import { useMetadataOnly } from "../settings/metadataOnly";
 import { destinationLabel, destinationOf } from "./destinations";

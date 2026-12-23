@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useListSelection } from "../../components/useListSelection";
 import { validateLibrarySearch } from "../../router";
 import { restoreLayout, stubLayout } from "../../test/layout";
+import { useDeleteStore } from "../delete/deleteActions";
 import { useReloadScope } from "../mediainfo/reloadScope";
 import { LibraryPage } from "./LibraryPage";
 import { setLibraryBackend } from "./libraryBackend";
@@ -168,6 +169,60 @@ describe("large library selections", () => {
       new Set(rows.slice(0, 650).map((row) => row.card.id)),
     );
   });
+
+  it.each([
+    { view: "grid", offset: 0 },
+    { view: "table", offset: 120 },
+  ] as const)(
+    "blocks $view actions if the selection index disagrees at row $offset",
+    async ({ view, offset }) => {
+      const backend = createSyntheticBackend(181);
+      let finish!: () => void;
+      const delayed = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let reordered = true;
+      setLibraryBackend({
+        ...backend,
+        rows: async (query, start, limit) => {
+          if (offset > 0 && start === offset) await delayed;
+          return backend.rows(query, start, limit);
+        },
+        selectionIndex: async (query) => {
+          if (offset === 0) await delayed;
+          const { items } = await backend.rows(query, 0, 181);
+          if (reordered) items.splice(offset, 2, ...items.slice(offset, offset + 2).reverse());
+          return items.map((row) => [row.card.id, row.total_file_size ?? 0]);
+        },
+      });
+      useLibraryStore.getState().setView("movies", view);
+      const router = renderLibrary();
+      if (view === "grid") {
+        fireEvent.click(await tile(0));
+      } else {
+        await waitFor(() => expect(useReloadScope.getState().all).toHaveLength(181));
+        fireEvent.keyDown(screen.getByRole("grid"), { key: "a", ctrlKey: true });
+      }
+      expect(bar()).toBeInTheDocument();
+      finish();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The list changed while it was loading.",
+      );
+      expect(screen.queryByTestId("poster-scroll")).toBeNull();
+      expect(screen.queryByRole("grid")).toBeNull();
+      await waitFor(() => expect(bar()).toBeNull());
+      await userEvent.setup().keyboard("{Control>}a{/Control}{Delete}{F2}{Enter}");
+      expect(useDeleteStore.getState().confirm).toBeNull();
+      expect(router.state.location.pathname).toBe("/library");
+      expect(useReloadScope.getState()).toMatchObject({ selected: [], all: [] });
+
+      reordered = false;
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(useReloadScope.getState().all).toHaveLength(181));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(bar()).toBeNull();
+    },
+  );
 
   it("offers retry instead of a partial list when reading a problem category fails", async () => {
     const backend = createSyntheticBackend(181);

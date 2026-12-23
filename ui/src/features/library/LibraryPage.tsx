@@ -6,7 +6,7 @@ import { t } from "../../i18n/catalog";
 import { runRescan, useScanUiStore } from "../scan/scanActions";
 import { CollectionsView } from "./CollectionsView";
 import { currentLibraryBackend } from "./libraryBackend";
-import { SavedViews } from "./SavedViews";
+import { SavedViews } from "./SavedViewsMenu";
 import { useSavedViews } from "./savedViews";
 import { LibraryToolbar } from "./LibraryToolbar";
 import { COLUMN_LABEL, columnFits, SWITCHABLE_COLUMNS } from "./libraryColumns";

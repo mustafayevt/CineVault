@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { t } from "../../i18n/catalog";
 import { currentLibraryBackend } from "./libraryBackend";
-import type { LibraryQuery, LibraryRow } from "./libraryBackend";
+import type { LibraryQuery, LibraryRow, LibraryRowsWindow } from "./libraryBackend";
 import { cardTitle, problemOf } from "./titleFacts";
 
 /** Rows fetched per request while scrolling. */
@@ -76,6 +76,17 @@ function pageQuery(query: LibraryQuery, page: number) {
   };
 }
 
+/** The rows and index are separate reads. Even with the same total, titles can change places. */
+function pageChanged(page: LibraryRowsWindow | undefined, offset: number, ids: readonly string[]) {
+  if (!page) return false;
+  return (
+    page.offset !== offset ||
+    page.total !== ids.length ||
+    page.items.length !== Math.min(PAGE_SIZE, ids.length - offset) ||
+    page.items.some((row, i) => row.card.id !== ids[offset + i])
+  );
+}
+
 /** Every id and size of a listing, read in chunks; the rows are dropped as they arrive. */
 async function readIndex(query: LibraryQuery, total: number) {
   const backend = currentLibraryBackend();
@@ -140,6 +151,10 @@ export function useLibraryListing(query: LibraryQuery): Listing {
   };
 
   const indexIds = needsIndex ? index.data?.ids : undefined;
+  const changed =
+    indexIds !== undefined &&
+    (pageChanged(head.data, 0, indexIds) ||
+      pages.some((page, i) => pageChanged(rest[i]?.data, page * PAGE_SIZE, indexIds)));
   // The keys change when a page or the id list arrives, not on every render.
   const arrivals = [
     head.dataUpdatedAt,
@@ -150,12 +165,14 @@ export function useLibraryListing(query: LibraryQuery): Listing {
   ].join();
   const keys = useMemo(
     () => {
+      // Discard pending ranges before they can resolve against a different ordering.
+      if (changed) return [];
       if (indexIds !== undefined) return indexIds;
       return Array.from({ length: total }, (_, i) => rowAt(i)?.card.id ?? `#${i}`);
     },
     // `rowAt` reads the pages whose arrival times are listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [indexIds, total, arrivals, headItems],
+    [changed, indexIds, total, arrivals, headItems],
   );
 
   const bytes = useMemo(() => {
@@ -203,7 +220,7 @@ export function useLibraryListing(query: LibraryQuery): Listing {
   return {
     total,
     loading: head.isPending,
-    error: failed,
+    error: failed ?? (changed ? new Error(t("library.list.changed")) : null),
     rowAt,
     keys,
     version: arrivals,

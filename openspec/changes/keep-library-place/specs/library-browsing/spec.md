@@ -11,6 +11,10 @@ Returning by Back to the same library history entry and query SHALL recover the 
 - **WHEN** the library no longer contains a selected title
 - **THEN** no other title takes its place in the selection
 
+#### Scenario: Results change order while loading
+- **WHEN** a loaded page and its selection index disagree on the ID at the same position, even with the same number of titles
+- **THEN** the grid and table stop selection actions and offer a retry instead of acting on a different title
+
 #### Scenario: No active child
 - **WHEN** the current poster scrolls outside the rendered rows
 - **THEN** the grid does not identify a missing element as its active descendant
