@@ -61,7 +61,7 @@ export interface LibraryBackend {
   /** Like `window`, with every column of the list and table views. */
   rows: (query: LibraryQuery, offset: number, limit: number) => Promise<LibraryRowsWindow>;
   /** IDs and counted bytes in the same order as rows, from one snapshot. */
-  selectionIndex?: (query: LibraryQuery) => Promise<[string, number][]>;
+  selectionIndex?: (query: LibraryQuery) => Promise<[string, number | null][]>;
   counts: () => Promise<LibraryCounts>;
   /**
    * The size of the movie or the TV library under the one size rule (each file once, online

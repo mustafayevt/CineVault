@@ -95,7 +95,7 @@ async function readIndex(query: LibraryQuery, total: number) {
     const ids = entries.map(([id]) => id);
     if (ids.length !== total || new Set(ids).size !== total)
       throw new Error(t("library.list.changed"));
-    return { ids, bytes: entries.map(([, bytes]) => bytes) };
+    return { ids, bytes: entries.map(([, bytes]) => bytes ?? 0) };
   }
   const offsets: number[] = [];
   for (let offset = 0; offset < total; offset += INDEX_CHUNK) offsets.push(offset);

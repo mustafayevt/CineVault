@@ -28,6 +28,7 @@ import { setLibraryBackend } from "./libraryBackend";
 import { resetLibraryStore, useLibraryStore } from "./libraryStore";
 import { createSyntheticBackend, syntheticRow } from "./syntheticLibrary";
 import { cardTitle } from "./titleFacts";
+import { useLibraryListing } from "./useLibraryListing";
 
 function renderLibrary() {
   const root = createRootRoute();
@@ -81,6 +82,31 @@ const tile = async (index: number) => {
 const bar = () => screen.queryByRole("toolbar", { name: "Bulk actions" });
 
 describe("large library selections", () => {
+  it("keeps the selection ordered when the desktop index has an unknown file size", async () => {
+    const backend = createSyntheticBackend(121);
+    setLibraryBackend({
+      ...backend,
+      selectionIndex: async (query) => {
+        const { items } = await backend.rows(query, 0, 121);
+        return items.map((row, i) => [row.card.id, i === 0 ? null : 2]);
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(
+      () => useLibraryListing({ kind: "movies", filters: [], search: "", sort: [] }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    await waitFor(() => expect(result.current.totalBytes).toBe(240));
+    expect(result.current.error).toBeNull();
+    const id = result.current.keys[0] ?? "";
+    expect(id).toBe(result.current.rowAt(0)?.card.id);
+    expect(result.current.bytesOf(id)).toBe(0);
+  });
+
   it("restores only known IDs without substituting a removed title", () => {
     const keys = ["101", "103", "104"];
     const { result } = renderHook(() => useListSelection({ keys }));

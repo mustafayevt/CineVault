@@ -34,7 +34,11 @@ export const commands = {
 	subscribeNotices: (onNotice: Channel<NoticeDto>) => __TAURI_INVOKE<void>("subscribe_notices", { onNotice }),
 	manageBackups: (action: BackupActionDto, password: string | null) => typedError<BackupSummaryDto, string>(__TAURI_INVOKE("manage_backups", { action, password })),
 	subtitlesConfigured: () => typedError<boolean, string>(__TAURI_INVOKE("subtitles_configured")),
-	configureSubtitles: (account: SubtitleAccountDto | null) => typedError<null, string>(__TAURI_INVOKE("configure_subtitles", { account })),
+	configureSubtitles: (account: {
+	key: string,
+	username: string,
+	password: string,
+} | null) => typedError<null, string>(__TAURI_INVOKE("configure_subtitles", { account })),
 	subtitleTarget: (id: string) => typedError<SubtitleTargetDto, string>(__TAURI_INVOKE("subtitle_target", { id })),
 	searchSubtitles: (id: string, language: string, forced: boolean, sdh: boolean) => typedError<SubtitleResultDto[], string>(__TAURI_INVOKE("search_subtitles", { id, language, forced, sdh })),
 	downloadSubtitle: (id: string, token: string) => typedError<SubtitleSavedDto, string>(__TAURI_INVOKE("download_subtitle", { id, token })),
@@ -288,7 +292,7 @@ export const commands = {
 	listLibraryWindow: (query: LibraryQueryDto, offset: number, limit: number) => typedError<LibraryWindowDto, LibraryCommandError>(__TAURI_INVOKE("list_library_window", { query, offset, limit })),
 	/**  Rows `offset..offset + limit` of a listing with every table column, and the total. */
 	listLibraryRows: (query: LibraryQueryDto, offset: number, limit: number) => typedError<LibraryRowsWindowDto, LibraryCommandError>(__TAURI_INVOKE("list_library_rows", { query, offset, limit })),
-	listLibraryIndex: (query: LibraryQueryDto) => typedError<[string, number][], LibraryCommandError>(__TAURI_INVOKE("list_library_index", { query })),
+	listLibraryIndex: (query: LibraryQueryDto) => typedError<([string, number | null])[], LibraryCommandError>(__TAURI_INVOKE("list_library_index", { query })),
 	libraryCounts: () => typedError<LibraryCountsDto, LibraryCommandError>(__TAURI_INVOKE("library_counts")),
 	libraryGaps: () => typedError<LibraryGapsDto, LibraryCommandError>(__TAURI_INVOKE("library_gaps")),
 	/**  The matching titles grouped by library folder label, with their counts. */
