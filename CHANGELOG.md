@@ -35,7 +35,7 @@ What changed in each version of CineVault, newest first, in plain words. The app
 ### Fixed
 
 - If titles change places while the library is loading, Retry refreshes the list before a selection can act on the wrong title.
-- Remapping a drive keeps protection for NFO files edited by another program. Interrupted moves check for redirected folders before resuming or rolling back.
+- Remapping a drive keeps protection for NFO files edited by another program. Interrupted moves check for redirected folders before resuming or rolling back. Undo also checks the original trash folder before restoring files.
 - Restoring portable settings includes interface language, regional formats and subtitle preferences.
 - Wishlist waits for an episode list before treating a partially scanned season as complete.
 - Opening a Settings link now keeps the requested section visible as content loads. Choosing a section moves keyboard focus there. Use the arrow keys to move between actions on a title or selection toolbar.
