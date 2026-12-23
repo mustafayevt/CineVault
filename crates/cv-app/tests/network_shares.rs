@@ -200,9 +200,14 @@ fn scanned_then_restarted() -> Library {
     services.shutdown();
     drop(services);
 
-    // The computer restarted: the share is not connected, its files are not there.
+    // Shut down the previous session's background readers before simulating
+    // disconnection. Windows can take a moment to release the folder handles.
+    drop(runtime);
     let aside = temp.path().join("aside");
-    std::fs::rename(&share_root, &aside).unwrap();
+    cv_fs::retry_folder("disconnect test share", &share_root, || {
+        std::fs::rename(&share_root, &aside)
+    })
+    .unwrap();
     Library {
         temp,
         shares,

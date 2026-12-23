@@ -51,7 +51,7 @@ What changed in each version of CineVault, newest first, in plain words. The app
 - All problems includes titles beyond the first page and counts each title once. Selection actions wait for the selected titles to load.
 - Settings saves a naming change even when you immediately leave the page. Edit details prevents changes while a save is in progress.
 - Episode details offer a retry after a failed load. Scrape reports fields it skipped because they were protected.
-- Browser tabs receive their own live updates and reconnect to job progress after a server restart. Missing scripts return a missing-file response, and server readiness waits for startup to finish.
+- Browser tabs receive their own live updates and reconnect to job progress after a server restart. Missing scripts return a missing-file response. On Windows, the server keeps answering health checks while the library opens and switches to normal requests on the same port.
 
 ## [1.7.0] - 2026-11-12
 

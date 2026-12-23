@@ -642,13 +642,15 @@ async fn health_reports_a_library_that_went_away_after_startup() {
 
 #[tokio::test]
 async fn the_opening_library_answers_health_checks_before_it_is_ready() {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
-    // Simulate a blocking restore which cannot complete before the health probe.
-    let (release, hold) = tokio::sync::oneshot::channel();
-    let opening = crate::headless::while_opening(&listener, move || {
-        hold.blocking_recv().map_err(std::io::Error::other)
+    // Bound the blocking worker too, so a failed probe cannot hang runtime shutdown.
+    let (release, hold) = std::sync::mpsc::channel();
+    let opening = crate::headless::while_opening(listener, move || {
+        hold.recv_timeout(std::time::Duration::from_secs(10))
+            .map_err(std::io::Error::other)
     });
     let probe = async move {
         let answer = http(port, "GET", "/healthz", None, &[], None).await;
@@ -660,10 +662,24 @@ async fn the_opening_library_answers_health_checks_before_it_is_ready() {
     })
     .await
     .unwrap();
-    opened.unwrap();
+    let (listener, ()) = opened.unwrap();
     let (status, _, body) = response.unwrap();
     assert_eq!(status, 503);
     assert!(body.contains("Library opening"));
+
+    // The next request must reach the regular routes on the same port.
+    let ready = axum::Router::new().route("/healthz", axum::routing::get(async || "Ready"));
+    let serving = tokio::spawn(async move { axum::serve(listener, ready).await });
+    let (status, _, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        http(port, "GET", "/healthz", None, &[], None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    serving.abort();
+    assert_eq!(status, 200);
+    assert_eq!(body, "Ready");
 }
 
 /// The desktop's resolver answers every unknown path with `index.html`, as Tauri's does.

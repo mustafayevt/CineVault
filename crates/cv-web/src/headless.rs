@@ -1,9 +1,10 @@
 //! The headless `cinevault-server`: boots its own services over a data folder, holds the
 //! folder's owner file and serves until it is asked to stop.
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::net::TcpListener;
 
 use cv_app::data_location::DataLocation;
 use cv_app::services::{AppServices, BootOptions};
@@ -23,13 +24,39 @@ pub struct Options {
 /// How long a graceful stop may take after the signal before the process exits anyway.
 const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Keep one nonblocking socket registered with Tokio throughout startup.
+/// Duplicating a std listener can leave accept blocking the runtime on Windows.
+struct OpeningListener(Arc<TcpListener>);
+
+impl axum::serve::Listener for OpeningListener {
+    type Io = tokio::net::TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.0.accept().await {
+                Ok(pair) => return pair,
+                Err(error) => {
+                    tracing::warn!(%error, "could not accept a startup connection");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.0.local_addr()
+    }
+}
+
 /// Serve a temporary 503 on the same socket while restoring or opening the database. Close each connection
 /// so a monitor cannot keep talking to the startup handler after the normal routes take over.
 pub(crate) async fn while_opening<T: Send + 'static>(
-    listener: &TcpListener,
+    listener: TcpListener,
     boot: impl FnOnce() -> std::io::Result<T> + Send + 'static,
-) -> std::io::Result<T> {
-    let socket = tokio::net::TcpListener::from_std(listener.try_clone()?)?;
+) -> std::io::Result<(TcpListener, T)> {
+    let listener = Arc::new(listener);
+    let socket = OpeningListener(Arc::clone(&listener));
     let app = axum::Router::new().fallback(async || {
         use axum::http::{HeaderValue, header};
         let mut response = server::unavailable("Library opening");
@@ -38,13 +65,17 @@ pub(crate) async fn while_opening<T: Send + 'static>(
             .insert(header::CONNECTION, HeaderValue::from_static("close"));
         server::no_framing(response).await
     });
-    tokio::select! {
-        result = tokio::task::spawn_blocking(boot) => result?,
+    let ready = tokio::select! {
+        result = tokio::task::spawn_blocking(boot) => result??,
         result = axum::serve(socket, app) => {
             result?;
-            Err(std::io::Error::other("The startup listener stopped"))
+            return Err(std::io::Error::other("The startup listener stopped"));
         }
-    }
+    };
+    // Dropping the startup server cancels accept and releases its one reference.
+    let listener = Arc::try_unwrap(listener)
+        .map_err(|_| std::io::Error::other("The startup listener is still active"))?;
+    Ok((listener, ready))
 }
 
 /// Runs the server until SIGTERM or Ctrl+C.
@@ -56,7 +87,7 @@ pub(crate) async fn while_opening<T: Send + 'static>(
 pub async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     let Options { ui_dir, bind, port } = options;
     let addr: SocketAddr = format!("{bind}:{port}").parse()?;
-    let socket = tokio::net::TcpListener::bind(addr).await?.into_std()?;
+    let socket = TcpListener::bind(addr).await?;
     let addr = socket.local_addr()?;
     let location = DataLocation::resolve_for_process()
         .ok_or("CineVault could not find a folder for its data.")?;
@@ -75,22 +106,22 @@ pub async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     let data_root = location.root().to_path_buf();
     // Restore can verify and copy a large library. Keep the health endpoint
     // responsive throughout, and retain exclusive ownership through shutdown.
-    let (_owner, restore, auth, keys_locked, services) = while_opening(&socket, move || {
-        let root = location.root();
-        let restore = cv_app::backups::recovery::Recovery::new(root).startup_notice(&owner);
-        server::clean_uploads(root);
-        let auth = Arc::new(auth::Auth::open(root).map_err(std::io::Error::other)?);
-        let (secrets, keys_locked) =
-            cv_app::server_secrets::server_store(root).map_err(std::io::Error::other)?;
-        let services = AppServices::boot(BootOptions::new(location, Arc::new(secrets)))
-            .map_err(std::io::Error::other)?;
-        Ok((owner, restore, auth, keys_locked, services))
-    })
-    .await?;
+    let (listener, (_owner, restore, auth, keys_locked, services)) =
+        while_opening(socket, move || {
+            let root = location.root();
+            let restore = cv_app::backups::recovery::Recovery::new(root).startup_notice(&owner);
+            server::clean_uploads(root);
+            let auth = Arc::new(auth::Auth::open(root).map_err(std::io::Error::other)?);
+            let (secrets, keys_locked) =
+                cv_app::server_secrets::server_store(root).map_err(std::io::Error::other)?;
+            let services = AppServices::boot(BootOptions::new(location, Arc::new(secrets)))
+                .map_err(std::io::Error::other)?;
+            Ok((owner, restore, auth, keys_locked, services))
+        })
+        .await?;
     if let Some(notice) = restore {
         services.notices().publish(notice);
     }
-    let listener = tokio::net::TcpListener::from_std(socket)?;
     services.start();
     let images = Arc::new(ImageContext::from_services(&services));
     let progress = Arc::new(cv_ipc::jobs::ProgressHub::default());
