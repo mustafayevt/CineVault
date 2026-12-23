@@ -26,6 +26,7 @@ What changed in each version of CineVault, newest first, in plain words. The app
 - The redesigned sidebar groups library tools, pinned views and drive capacity. Library posters show ratings and quality at a glance. Movie and TV pages keep the fading backdrop, ratings, tags and cast. Icons identify the video, audio, subtitle and file summaries. Expand the technical card for the full stream list.
 - Return from a title to the same place in the library. Toolbars, loading indicators and retry controls now follow the same layout across workspaces. Small screens have a shorter search field, larger touch targets and a compact Settings index.
 - Torrents keeps partial results and shows which sources failed. Retry a failed source separately and see when it last answered on this device.
+- Quick search does less work when checking a large library for misspelled titles.
 - Selecting all matching titles now fetches their IDs and file sizes without downloading every page of details.
 - Tool downloads use the system certificate store. Setup skips downloading an indexer you already have.
 - Scan again limits file checks and video detail jobs to the requested title, including movies that share a folder.
